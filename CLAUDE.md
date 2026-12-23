@@ -430,8 +430,17 @@ decision 010 there). The hub connects out to this app, which relays messages.
   and derives a key for each direction and the hub's token. Only the token is sent here.
   The keys stay in the phone's IndexedDB, not extractable. Signing in redirects to the
   dashboard and loses the secret, so the user signs in before scanning.
+- **Ownership:** the hub owns everything about Pi: sessions, turns, projects, commands,
+  context sizes, tool fields, and transcription. This app only shows what the hub sends
+  and sends back what the user does.
 - `src/lib/pi-link.ts` is the phone's half of the protocol. It must change together
-  with `hub/remote.ts`.
+  with the hub (`hub/remote.ts`, `hub/watches.ts`, and `onPhoneRequest` in
+  `hub/main.ts`). Raise `PROTOCOL_VERSION` in both with every such change: the page
+  compares them and names the half to update. Deploy this app and restart the hub
+  together.
+- **Live view:** `PiLink.watch` follows the open session. The hub sends only changed
+  blocks, in numbered updates, and the page starts the watch over when one is missing. It
+  renews the watch every 30 s, and the hub ends one that isn't renewed for 90 s.
 - `src/lib/server/pi-relay.ts` holds the open streams in memory, so the app must run as
   one instance. `pi_hubs` keeps one hub per user, by the SHA-256 of its token.
 - Routes: the hub uses `/api/pi/hub` (GET stream, POST message) with its bearer token.
@@ -439,8 +448,18 @@ decision 010 there). The hub connects out to this app, which relays messages.
   and DELETE to unpair) with its session.
 - `src/lib/markdown.ts` renders Pi's Markdown: raw HTML is shown as text, only web and
   mail links work, and images become links.
-- `src/lib/PiTurnView.svelte` shows a turn with its comments and the reply. Unsent
-  comments and replies are kept per turn while the page is open.
+- `src/routes/pi/+page.svelte` lists waiting and running sessions, and the laptop's
+  projects with their newest sessions: start, resume, stop, delete, and add a folder.
+  None of this changes what the hub window on the laptop shows.
+- `src/lib/PiTurnView.svelte` shows a session's turn, live while Pi works, with its
+  comments and the reply. Unsent comments and replies are kept per session while the
+  page is open. When a new turn arrives first, unsent comments move into the reply as
+  quotes. A reply that starts with `/` lists skills and prompts.
+- **Tool calls** show the fields chosen for that tool. The choice is shared with the
+  laptop. The hub sends `null` for a field that isn't chosen, so large values stay off the
+  network.
+- `src/lib/PiContextBar.svelte` shows the session's folder, model, and what fills its
+  context.
 - **Comments:** `src/lib/pi-units.ts` marks each paragraph, list item, code block, and
   table as a unit. Swiping a unit left opens a comment, and swiping further starts
   dictating it. A mouse click opens a comment too. Units have `touch-action: pan-y`, so
@@ -563,11 +582,6 @@ Remove each point from this section as it lands, and describe the result in **Ma
 - **Model provider:** stay on OpenRouter. Calling Google directly, so that only
   Google receives the audio, was considered and rejected on 2026-11-18.
 - **URLs in Knowledge:** saving an article from a link was put off.
-
-### Pi, remaining parts
-
-- **Live turns, the session manager, tool fields, the context bar, and the `/` menu**, as
-  in the hub window.
 
 ### Budget, remaining parts
 

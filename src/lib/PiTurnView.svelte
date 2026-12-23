@@ -7,37 +7,68 @@
 		text: string;
 	}
 
-	/** An unsent answer to a turn. */
+	/** What the user has written in a session and not sent. */
 	export interface PiDraft {
 		reply: string;
+		/** The turn that the comments are about. */
+		open?: string;
 		comments: PiComment[];
 	}
 </script>
 
 <script lang="ts">
-	import { flushSync, onDestroy } from 'svelte';
+	import { flushSync, onDestroy, tick } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { Dictation } from '#lib/pi-dictation.svelte.ts';
-	import type { PiLink, PiTurn } from '#lib/pi-link.ts';
+	import type { PiBlock, PiLink, PiView } from '#lib/pi-link.ts';
 	import { keytermsIn, markUnits, swipeUnits } from '#lib/pi-units.ts';
 
 	interface Props {
-		turn: PiTurn;
+		view: PiView;
 		draft: PiDraft;
 		link: PiLink;
 		busy: boolean;
-		/** The turn no longer takes a reply. */
-		answered: boolean;
 		onsend: () => void;
 	}
-	let { turn, draft = $bindable(), link, busy, answered, onsend }: Props = $props();
+	let { view, draft = $bindable(), link, busy, onsend }: Props = $props();
 
 	const dictation = new Dictation();
 	let article: HTMLElement;
+	let replyField: HTMLTextAreaElement;
 	let seconds = $state(0);
 
 	let listening = $derived(dictation.phase === 'starting' || dictation.phase === 'listening');
-	let empty = $derived(!draft.reply.trim() && !draft.comments.some(({ text }) => text.trim()));
+	/** The comments on the turn that is waiting; none once it is answered. */
+	let comments = $derived(view.open && draft.open === view.open ? draft.comments : []);
+	let empty = $derived(!draft.reply.trim() && !comments.some(({ text }) => text.trim()));
+	let commentable = $derived(view.state === 'turn' && view.open !== undefined);
+	let hint = $derived.by(() => {
+		if (view.state === 'gone') return '';
+		if (view.state === 'working') return 'Pi is working. You can write now, and send when it is done.';
+		if (view.state === 'compose') return 'Write the first message of this session.';
+		if (commentable) return 'Swipe a paragraph left to comment on it, or further to dictate the comment.';
+		return view.open ? '' : 'This session is not waiting for a reply.';
+	});
+	/** Skills and prompts that match, while the reply is only a slash and part of a name. */
+	let matches = $derived.by(() => {
+		const typed = /^\/(\S*)$/.exec(draft.reply)?.[1].toLowerCase();
+		// Quotes would come before the command, and then Pi doesn't run it.
+		if (typed === undefined || comments.length) return [];
+		const starts = (name: string) =>
+			[name, name.replace(/^skill:/, '')].some((text) => text.toLowerCase().startsWith(typed));
+		return view.commands
+			.filter(({ name }) => name.toLowerCase().includes(typed))
+			.sort((a, b) => Number(starts(b.name)) - Number(starts(a.name)));
+	});
+	let fieldError = $state('');
+
+	// Follows a live turn while its end is in view.
+	$effect.pre(() => {
+		if (!view.blocks.length || view.state !== 'working') return;
+		const root = document.documentElement;
+		if (root.scrollHeight - innerHeight - scrollY > 80) return;
+		void tick().then(() => scrollTo(0, root.scrollHeight));
+	});
 
 	// Leaving the turn keeps what was dictated.
 	onDestroy(() => void dictation.stop());
@@ -54,7 +85,7 @@
 
 	/** Opens the comment on a unit, and starts typing or dictating it. */
 	function comment(unit: HTMLElement, dictate: boolean) {
-		if (answered || busy) return;
+		if (!commentable || busy) return;
 		const key = unit.dataset.unit!;
 		if (!draft.comments.some((item) => item.unit === key)) {
 			draft.comments.push({
@@ -91,6 +122,25 @@
 		});
 	}
 
+	function choose(name: string) {
+		draft.reply = `/${name} `;
+		replyField.focus();
+	}
+
+	/** Shows or hides a field in every call of the tool, here and on the laptop. */
+	async function toggleField(tool: string, side: 'input' | 'output', field: string, shown: boolean) {
+		fieldError = '';
+		try {
+			const result = await link.request({ type: 'field', tool, side, field, shown });
+			if (result.status !== 200) throw new Error(result.message ?? 'The choice was not saved.');
+		} catch (error) {
+			fieldError = error instanceof Error ? error.message : 'The choice was not saved.';
+		}
+	}
+
+	const chosen = (block: Extract<PiBlock, { kind: 'tool' }>) =>
+		[...Object.values(block.input), ...Object.values(block.output)].some((value) => value !== null);
+
 	function remove(item: PiComment) {
 		if (dictation.target === item.unit) dictation.cancel();
 		draft.comments = draft.comments.filter(({ unit }) => unit !== item.unit);
@@ -109,23 +159,47 @@
 	};
 </script>
 
-<p class="muted">
-	{#if answered && !busy}
-		This turn is no longer waiting for a reply.
-	{:else}
-		Swipe a paragraph left to comment on it, or further to dictate the comment.
+{#snippet fields(tool: string, side: 'input' | 'output', values: Record<string, string | null>)}
+	{@const names = Object.keys(values)}
+	{#if names.length}
+		<div class="names">
+			<span>{side === 'input' ? 'Input' : 'Output'}</span>
+			{#each names as name (name)}
+				{@const shown = values[name] !== null}
+				<button
+					type="button"
+					aria-pressed={shown}
+					onclick={() => toggleField(tool, side, name, !shown)}>{name}</button
+				>
+			{/each}
+		</div>
+		{#each names.filter((name) => values[name] !== null) as name (name)}
+			<p class="field">{name}</p>
+			<pre class="value">{values[name]}</pre>
+		{/each}
 	{/if}
-</p>
+{/snippet}
+
+{#if hint}<p class="muted">{hint}</p>{/if}
 
 <article bind:this={article} {@attach (root) => swipeUnits(root, comment)}>
-	{#each turn.blocks as block, index (index)}
+	{#each view.blocks as block, index (index)}
 		{#if block.kind === 'tool'}
-			<p class="tool">{block.name}{block.isError ? ' (failed)' : ''}</p>
+			<details class="tool" open={chosen(block)}>
+				<summary>
+					{block.name}{block.running ? ' (running…)' : block.isError ? ' (failed)' : ''}
+				</summary>
+				{@render fields(block.name, 'input', block.input)}
+				{@render fields(block.name, 'output', block.output)}
+			</details>
 		{:else if block.kind === 'text'}
-			<div class="text" {@attach (root) => markUnits(root, index)}>
-				<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes HTML -->
-				{@html renderMarkdown(block.text)}
-			</div>
+			<!-- New text is marked again, because the marks are set on the rendered elements. -->
+			{#key block.text}
+				<div class="text" {@attach (root) => markUnits(root, index)}>
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes HTML -->
+					{@html renderMarkdown(block.text)}
+				</div>
+			{/key}
 		{:else}
 			<details>
 				<summary>Thinking</summary>
@@ -133,7 +207,7 @@
 			</details>
 		{/if}
 	{/each}
-	{#each draft.comments as item (item.unit)}
+	{#each comments as item (item.unit)}
 		{@const dictating = dictation.target === item.unit}
 		<!-- Stays here for Svelte, while `place` moves what is inside. -->
 		<div hidden>
@@ -163,6 +237,7 @@
 		</div>
 	{/each}
 </article>
+{#if fieldError}<p class="error" role="alert">{fieldError}</p>{/if}
 
 <form
 	onsubmit={(event) => {
@@ -171,20 +246,37 @@
 	}}
 >
 	<textarea
+		bind:this={replyField}
 		rows="4"
 		aria-label="Reply"
-		placeholder={dictation.target === 'reply' ? 'Listening…' : 'Reply to Pi'}
+		placeholder={dictation.target === 'reply'
+			? 'Listening…'
+			: view.state === 'compose'
+				? 'Message to Pi'
+				: 'Reply to Pi'}
 		readonly={dictation.target === 'reply'}
 		bind:value={draft.reply}
 	></textarea>
-	<button class="primary" disabled={busy || answered || empty || dictation.phase !== 'idle'}>
+	{#if matches.length}
+		<ul class="commands" aria-label="Skills and prompts">
+			{#each matches as { name, description } (name)}
+				<li>
+					<button type="button" onclick={() => choose(name)}>
+						/{name}
+						{#if description}<span>{description}</span>{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	<button class="primary" disabled={busy || !view.open || empty || dictation.phase !== 'idle'}>
 		{busy ? 'Sending…' : 'Send'}
 	</button>
 </form>
 
 <div class="dock">
 	{#if dictation.notice}<p class="message" role="alert">{dictation.notice}</p>{/if}
-	{#if !answered || dictation.phase !== 'idle'}
+	{#if view.state !== 'gone' || dictation.phase !== 'idle'}
 		<div class="row">
 			<button
 				class="pill"
@@ -228,15 +320,92 @@
 		white-space: pre-wrap;
 	}
 
-	summary,
-	.tool {
+	summary {
 		margin: 0.5rem 0;
 		color: var(--muted);
 		font-size: 0.8125rem;
 	}
 
-	.tool {
+	.tool summary,
+	.value {
 		font-family: ui-monospace, monospace;
+	}
+
+	.names {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		margin: 0.35rem 0;
+		color: var(--muted);
+		font-size: 0.8125rem;
+	}
+
+	.names button {
+		padding: 0.3rem 0.7rem;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+	}
+
+	.names [aria-pressed='true'] {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.field {
+		margin: 0.5rem 0 0.2rem;
+		color: var(--muted);
+		font-size: 0.75rem;
+	}
+
+	.value {
+		max-height: 16rem;
+		margin: 0;
+		padding: 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: 0.6rem;
+		background: var(--surface);
+		font-size: 0.75rem;
+		white-space: pre-wrap;
+		overflow-y: auto;
+	}
+
+	.error {
+		color: var(--danger);
+	}
+
+	.commands {
+		width: 100%;
+		max-height: 14rem;
+		margin: 0;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+		background: var(--surface);
+		list-style: none;
+		overflow-y: auto;
+	}
+
+	.commands button {
+		width: 100%;
+		padding: 0.6rem 0.75rem;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+	}
+
+	.commands span {
+		display: block;
+		overflow: hidden;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	form {

@@ -11,7 +11,7 @@ declare global {
 		}
 		// interface PageData {}
 		interface PageState {
-			/** The Pi session whose turn is open on `/pi`, so going back returns to the list. */
+			/** The Pi session that is open on `/pi`, so going back returns to the list. */
 			piSession?: string;
 		}
 		// interface Platform {}

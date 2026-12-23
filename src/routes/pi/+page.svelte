@@ -8,14 +8,24 @@
 		loadKeys,
 		pair,
 		PiLink,
+		PROTOCOL_VERSION,
 		unpair,
+		type PiProject,
 		type PiSession,
-		type PiTurn
+		type PiView
 	} from '#lib/pi-link.ts';
 	import { compareUnits } from '#lib/pi-units.ts';
+	import PiContextBar from '#lib/PiContextBar.svelte';
 	import PiTurnView, { type PiDraft } from '#lib/PiTurnView.svelte';
 
-	const STATUS = { starting: 'Starting', idle: 'Idle', working: 'Working', waiting: 'Waiting' };
+	const STATUS = {
+		starting: 'Starting',
+		idle: 'Idle',
+		working: 'Working',
+		waiting: 'Waiting',
+		stopping: 'Stopping',
+		stopped: ''
+	};
 
 	/** Whether this phone holds keys; null until they are looked up. */
 	let paired = $state<boolean | null>(null);
@@ -27,8 +37,14 @@
 	let online = $state<boolean | null>(null);
 	/** Null until the laptop sends the list. */
 	let sessions = $state<PiSession[] | null>(null);
-	let turn = $state<PiTurn | null>(null);
-	/** Unsent replies and comments by turn, kept while the page is open. */
+	/** The laptop's project folders; null until the laptop sends them. */
+	let projects = $state<PiProject[] | null>(null);
+	let folder = $state('');
+	/** The hub's protocol version, once it is connected. */
+	let version = $state<number | null>(null);
+	/** What the open session shows; null until it arrives. */
+	let view = $state.raw<PiView | null>(null);
+	/** Unsent replies and comments by session, kept while the page is open. */
 	let drafts = $state<Record<string, PiDraft>>({});
 	let busy = $state(false);
 	let message = $state('');
@@ -39,19 +55,23 @@
 	let session = $derived(sessions?.find(({ id }) => id === openId));
 	let waiting = $derived(sessions?.filter(({ status }) => status === 'waiting') ?? []);
 	let others = $derived(sessions?.filter(({ status }) => status !== 'waiting') ?? []);
-	/** The open turn was answered on the laptop, or its session ended. */
-	let answered = $derived(turn !== null && sessions !== null && session?.turnId !== turn.id);
+	let title = $derived(view?.info?.name || view?.info?.firstMessage || session?.name || 'Pi');
 
 	function connect(keys: ConstructorParameters<typeof PiLink>[0]) {
 		link?.close();
-		link = new PiLink(
-			keys,
-			(value) => (online = value),
-			(value) => (sessions = value)
-		);
+		link = new PiLink(keys, {
+			onOnline: (value) => (online = value),
+			onVersion: (value) => (version = value),
+			onSessions(value) {
+				sessions = value;
+				// It is back, for example after the hub restarted.
+				if (view?.state === 'gone' && value.some(({ id }) => id === openId)) link?.rewatch();
+			}
+		});
 		paired = true;
 		online = null;
 		sessions = null;
+		projects = null;
 		link.connect();
 	}
 
@@ -114,57 +134,110 @@
 			link = undefined;
 			paired = false;
 			sessions = null;
+			projects = null;
 		});
 
-	function openTurn(id: string) {
+	async function show(id: string) {
 		message = '';
 		notice = '';
-		void goto('/pi', { state: { piSession: id }, shallow: true });
+		await goto('/pi', { state: { piSession: id }, shallow: true });
+		scrollTo(0, 0);
 	}
 
-	// Loads the turn of the session that is open. Going back clears it.
+	/** Asks the hub to do something with a session or folder. */
+	async function act(action: Record<string, unknown>) {
+		const result = await link!.request({ type: 'action', ...action });
+		if (result.status >= 300) throw new Error(result.message ?? 'The laptop refused this.');
+		return result;
+	}
+
+	/** Shows a session, and starts it first when it is not running. */
+	const open = (id: string, status: string) =>
+		status === 'stopped' ? start({ action: 'open', session: id }) : show(id);
+
+	const start = (action: { action: 'open'; session: string } | { action: 'new'; folder: string }) =>
+		run(async () => {
+			const { session: id } = await act(action);
+			if (id) await show(id);
+		});
+
+	const stop = (id: string) =>
+		run(async () => {
+			await act({ action: 'stop', session: id });
+			await loadProjects();
+		});
+
+	const remove = (id: string, label: string) =>
+		run(async () => {
+			const question = `Delete the session “${label}”? Its file moves to the trash when the laptop has the trash command.`;
+			if (!confirm(question)) return;
+			await act({ action: 'delete', session: id });
+			await loadProjects();
+		});
+
+	const addFolder = () =>
+		run(async () => {
+			await act({ action: 'add', folder: folder.trim() });
+			folder = '';
+			await loadProjects();
+		});
+
+	async function loadProjects() {
+		const result = await link?.request({ type: 'projects' });
+		if (result?.projects) projects = result.projects;
+	}
+
+	// The projects change with the running sessions, so they load again with that list.
+	$effect(() => {
+		if (sessions && !openId) loadProjects().catch(() => {});
+	});
+
+	function onView(id: string, value: PiView) {
+		const draft = (drafts[id] ??= { reply: '', comments: [] });
+		if (value.open && value.open !== draft.open) {
+			// The turn was answered elsewhere. Its unsent comments move to the reply.
+			const unsent = annotationsOf(draft).map(({ quote, comment }) => {
+				return `${quote.replace(/^/gm, '> ')}\n\n${comment}`;
+			});
+			draft.reply = [...unsent, draft.reply].filter(Boolean).join('\n\n');
+			draft.comments = [];
+			draft.open = value.open;
+			notice = '';
+		}
+		view = value;
+	}
+
+	// Follows the session that is open. Going back clears it.
 	$effect(() => {
 		const id = openId;
-		turn = null;
+		view = null;
+		notice = '';
 		if (!id || !link) return;
-		let current = true;
-		link
-			.request({ type: 'open', session: id })
-			.then((result) => {
-				if (!current) return;
-				if (result.turn) {
-					drafts[result.turn.id] ??= { reply: '', comments: [] };
-					turn = result.turn;
-				} else message = result.message ?? 'The turn could not be opened.';
-			})
-			.catch((error: Error) => {
-				if (current) message = error.message;
-			});
-		return () => {
-			current = false;
-		};
+		return link.watch(id, (value) => onView(id, value));
 	});
+
+	/** The written comments, in the order of the turn. */
+	const annotationsOf = ({ comments }: PiDraft) =>
+		comments
+			.filter(({ text }) => text.trim())
+			.sort((a, b) => compareUnits(a.unit, b.unit))
+			.map(({ quote, text }) => ({ quote, comment: text.trim() }));
 
 	const send = () =>
 		run(async () => {
-			const answering = turn;
-			if (!answering || !link) return;
-			const { reply, comments } = drafts[answering.id];
-			const annotations = comments
-				.filter(({ text }) => text.trim())
-				.sort((a, b) => compareUnits(a.unit, b.unit))
-				.map(({ quote, text }) => ({ quote, comment: text.trim() }));
+			if (!openId || !link || !view?.open) return;
+			const draft = drafts[openId];
 			const result = await link.request({
 				type: 'reply',
-				turnId: answering.id,
-				reply: reply.trim(),
-				annotations
+				turnId: view.open,
+				reply: draft.reply.trim(),
+				annotations: annotationsOf(draft)
 			});
 			if (result.status >= 300) throw new Error(result.message ?? 'The reply was not delivered.');
-			drafts[answering.id] = { reply: '', comments: [] };
+			draft.reply = '';
+			draft.comments = [];
 			// 202: Pi was busy, so the reply waits in its editor on the laptop.
 			notice = result.status === 200 ? 'Sent.' : (result.message ?? 'Delivered.');
-			if (turn === answering) history.back();
 		});
 
 	function since(time: number | undefined): string {
@@ -196,6 +269,13 @@
 		{/if}
 	</header>
 
+	{#if version !== null && version !== PROTOCOL_VERSION}
+		<p class="error" role="alert">
+			{version < PROTOCOL_VERSION
+				? 'The hub on your laptop is older than this page. Update Pi Workbench there and restart the hub.'
+				: 'This page is older than the hub on your laptop. Reload it, or deploy the newest Stuff.'}
+		</p>
+	{/if}
 	{#if message}<p class="error" role="alert">{message}</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
@@ -233,17 +313,21 @@
 			them.
 		</p>
 	{:else if openId}
-		<h1>{session?.name ?? 'Pi'}</h1>
-		{#if turn && link}
-			{#key turn.id}
-				<PiTurnView
-					{turn}
-					bind:draft={drafts[turn.id]}
-					{link}
-					{busy}
-					{answered}
-					onsend={send}
-				/>
+		<h1>{title}</h1>
+		{#if view?.info}<PiContextBar info={view.info} />{/if}
+		{#if view?.state === 'gone'}
+			<p>
+				This session is not running.
+				<button
+					class="small"
+					disabled={busy}
+					onclick={() => openId && start({ action: 'open', session: openId })}>Resume</button
+				>
+			</p>
+		{/if}
+		{#if view && link && drafts[openId]}
+			{#key openId}
+				<PiTurnView {view} bind:draft={drafts[openId]} {link} {busy} onsend={send} />
 			{/key}
 		{:else if !message}
 			<p class="muted">Loading…</p>
@@ -254,7 +338,7 @@
 			<section>
 				<h2>Waiting for you</h2>
 				{#each waiting as item (item.id)}
-					<button class="session" onclick={() => openTurn(item.id)}>
+					<button class="session" onclick={() => show(item.id)}>
 						<span class="name">{item.name}</span>
 						<span class="muted">{item.folder} · {since(item.waitingSince)}</span>
 					</button>
@@ -264,13 +348,68 @@
 			</section>
 			{#if others.length}
 				<section>
-					<h2>Other sessions</h2>
+					<h2>Running</h2>
 					{#each others as item (item.id)}
-						<div class="session">
+						<button class="session" onclick={() => show(item.id)}>
 							<span class="name">{item.name}</span>
 							<span class="muted">{item.folder} · {STATUS[item.status]}</span>
-						</div>
+						</button>
 					{/each}
+				</section>
+			{/if}
+			{#if projects}
+				<section>
+					<h2>Projects</h2>
+					{#each projects as project (project.path)}
+						<details class="project">
+							<summary>{project.name} <span class="muted">{project.sessions.length || ''}</span></summary>
+							<button
+								class="small"
+								disabled={busy}
+								onclick={() => start({ action: 'new', folder: project.path })}>New session</button
+							>
+							{#each project.sessions as item (item.id)}
+								{@const label = item.name || item.firstMessage || 'New session'}
+								<div class="stored">
+									<button
+										class="open"
+										disabled={busy || item.status === 'stopping'}
+										onclick={() => open(item.id, item.status)}
+									>
+										<span class="name">{label}</span>
+										<span class="muted">
+											{[STATUS[item.status], since(item.modified)].filter(Boolean).join(' · ')}
+										</span>
+									</button>
+									{#if item.status !== 'stopped' && item.status !== 'stopping'}
+										<button class="small" disabled={busy} onclick={() => stop(item.id)}>Stop</button>
+									{/if}
+									<button
+										class="small"
+										aria-label="Delete {label}"
+										disabled={busy}
+										onclick={() => remove(item.id, label)}>×</button
+									>
+								</div>
+							{/each}
+						</details>
+					{/each}
+					<form
+						onsubmit={(event) => {
+							event.preventDefault();
+							void addFolder();
+						}}
+					>
+						<input
+							aria-label="Project folder"
+							placeholder="Add a folder, such as ~/notes"
+							autocapitalize="off"
+							autocorrect="off"
+							spellcheck="false"
+							bind:value={folder}
+						/>
+						<button class="small" disabled={busy || !folder.trim()}>Add</button>
+					</form>
 				</section>
 			{/if}
 		{:else if online === false}
@@ -356,8 +495,61 @@
 		text-align: left;
 	}
 
-	div.session {
+	.project {
+		border-top: 1px solid var(--border);
+	}
+
+	.project summary {
+		padding: 0.75rem 0;
+	}
+
+	.project > .small {
+		margin-bottom: 0.5rem;
+	}
+
+	.stored,
+	form {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+
+	.open {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 0.2rem;
+		min-width: 0;
+		padding: 0.5rem 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+	}
+
+	.small {
+		flex-shrink: 0;
+		padding: 0.4rem 0.9rem;
+		border: 1px solid var(--border);
+		border-radius: 999px;
 		background: transparent;
+		color: inherit;
+		font: inherit;
+		font-size: 0.875rem;
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		padding: 0.6rem 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		font-size: 1rem;
 	}
 
 	.name {
