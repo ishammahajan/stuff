@@ -448,6 +448,11 @@
 		opacity: 0.5;
 	}
 
+	.comment textarea {
+		/* Scrolling to a comment stops below the sticky header. */
+		scroll-margin-top: 7rem;
+	}
+
 	.comment {
 		margin: 0.5rem 0 1rem;
 		padding-left: 0.75rem;

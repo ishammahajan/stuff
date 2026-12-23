@@ -461,7 +461,8 @@ decision 010 there). The hub connects out to this app, which relays messages.
   laptop. The hub sends `null` for a field that isn't chosen, so large values stay off the
   network.
 - `src/lib/PiContextBar.svelte` shows the session's folder, model, and what fills its
-  context.
+  context. It is in the page's sticky header, with the back button and the connection
+  state. The session's name can be long, so it scrolls with the turn.
 - **Comments:** `src/lib/pi-units.ts` marks each paragraph, list item, code block, and
   table as a unit. Swiping a unit left opens a comment, and swiping further starts
   dictating it. A mouse click opens a comment too. Units have `touch-action: pan-y`, so

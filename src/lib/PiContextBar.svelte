@@ -70,7 +70,10 @@
 
 <style>
 	details {
-		margin-bottom: 1rem;
+		/* It sits in the sticky header, so its open details must leave room for the turn. */
+		max-height: 60dvh;
+		margin-top: 0.6rem;
+		overflow-y: auto;
 		color: var(--muted);
 		font-size: 0.8125rem;
 		overflow-wrap: anywhere;

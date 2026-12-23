@@ -282,16 +282,19 @@
 
 <main>
 	<header>
-		{#if openId}
-			<button class="back" onclick={() => history.back()}>‹ Pi</button>
-		{:else}
-			<a class="back" href="/">‹ Stuff</a>
-		{/if}
-		{#if paired}
-			<span class="state" class:online>
-				{online === null ? 'Connecting…' : online ? 'Laptop connected' : 'Laptop not connected'}
-			</span>
-		{/if}
+		<div class="line">
+			{#if openId}
+				<button class="back" onclick={() => history.back()}>‹ Pi</button>
+			{:else}
+				<a class="back" href="/">‹ Stuff</a>
+			{/if}
+			{#if paired}
+				<span class="state" class:online>
+					{online === null ? 'Connecting…' : online ? 'Laptop connected' : 'Laptop not connected'}
+				</span>
+			{/if}
+		</div>
+		{#if openId && view?.info}<PiContextBar info={view.info} />{/if}
 	</header>
 
 	{#if version !== null && version !== PROTOCOL_VERSION}
@@ -339,7 +342,6 @@
 		</p>
 	{:else if openId}
 		<h1>{title}</h1>
-		{#if view?.info}<PiContextBar info={view.info} />{/if}
 		{#if view?.state === 'gone'}
 			<p>
 				This session is not running.
@@ -427,14 +429,24 @@
 	main {
 		max-width: 40rem;
 		margin: 0 auto;
-		padding: 1.25rem 1rem 0;
+		padding: 0 1rem;
 	}
 
 	header {
+		position: sticky;
+		top: 0;
+		/* Above swiped units, and below the dictation pill. */
+		z-index: 5;
+		margin: 0 -1rem 1rem;
+		padding: 1rem 1rem 0.6rem;
+		border-bottom: 1px solid var(--border);
+		background: var(--bg);
+	}
+
+	.line {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-bottom: 1rem;
 	}
 
 	.back {
