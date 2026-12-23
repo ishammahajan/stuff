@@ -442,6 +442,28 @@ decision 010 there). The hub connects out to this app, which relays messages.
 - The pill is hidden on `/pi` (its `hidden` prop) unless it is recording or sending,
   because a recording there would be filed as a memo.
 
+### iPhone app
+
+`mobile/` is a Capacitor app that shows the deployed site (`server.url` in
+`mobile/capacitor.config.json`), so a web change needs no new build. It is its own pnpm
+project, and Railway doesn't build it.
+
+- **Build:** `.github/workflows/ios.yml` builds an unsigned `Stuff.ipa` on a macOS
+  runner when `mobile/` changes, or by hand. SideStore signs it on the phone with a free
+  Apple ID, so there are no certificates in GitHub, and no remote push.
+- **Service worker:** iOS allows it only for the domains in `WKAppBoundDomains`
+  (`Info.plist`), together with `limitsNavigationsToAppBoundDomains`. The site's address
+  is therefore in `capacitor.config.json`, `Info.plist`, and `mobile/www/index.html`
+  (the page shown when the site can't be reached). Change all three together.
+- **`stuff://pi`** opens the Pi screen (`StuffViewController` in `CapacitorView.swift`).
+  The app doesn't share Safari's storage, so it is signed in and paired separately. A
+  scanned pairing code opens in Safari, where the Pi screen offers
+  `stuff://pi#<secret>` to pass it to the app. Any other `stuff://` link only opens the
+  app.
+- **Pi alerts** come from the ntfy app, sent by the laptop's hub (`hub/alerts.ts` in
+  `pi-workbench`). Tapping one opens `stuff://pi`.
+- The page can use any native plugin the app includes, so add few.
+
 ### Settings
 
 Per-user settings live in `users.settings`, encrypted JSON (`Settings` in
@@ -542,7 +564,6 @@ In this order:
    audio goes to the hub's own transcription.
 2. **Live turns, the session manager, tool fields, the context bar, and the `/` menu**, as
    in the hub window.
-3. **Notifications** when a turn finishes: left for a later iOS app.
 
 ### Budget, remaining parts
 

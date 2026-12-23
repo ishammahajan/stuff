@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { browser } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { renderMarkdown } from '#lib/markdown.ts';
@@ -19,6 +20,8 @@
 	let paired = $state<boolean | null>(null);
 	/** The secret from a pairing link, until the user confirms it. */
 	let secret = $state('');
+	/** A scanned code opens in Safari, but the iPhone app keeps its own keys. */
+	const inSafari = browser && /iPhone/.test(navigator.userAgent) && !('Capacitor' in window);
 	/** Whether the laptop is connected; null until the relay says. */
 	let online = $state<boolean | null>(null);
 	/** Null until the laptop sends the list. */
@@ -194,6 +197,12 @@
 			<button class="primary" disabled={busy} onclick={confirmPairing}>Pair</button>
 			<button disabled={busy} onclick={() => (secret = '')}>Cancel</button>
 		</div>
+		{#if inSafari}
+			<p>
+				To pair the Stuff app instead, sign in there first, then
+				<a href={`stuff://pi#${secret}`}>open the code in the app</a>.
+			</p>
+		{/if}
 	{:else if paired === false}
 		<h1>Pi</h1>
 		<p>Read and answer the Pi sessions on your laptop.</p>
@@ -202,7 +211,10 @@
 				On the laptop, in the Pi Workbench folder, run
 				<code>hub/pi-hub.ts pair {page.url.origin}</code>.
 			</li>
-			<li>Scan the code it shows with this phone’s camera.</li>
+			<li>
+				Scan the code it shows with this phone’s camera. It opens in Safari, which offers to pass it
+				to the Stuff app.
+			</li>
 		</ol>
 		<p class="muted">
 			Messages are encrypted between the phone and the laptop. Stuff passes them on and can’t read

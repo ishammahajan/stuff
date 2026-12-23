@@ -55,6 +55,20 @@ The production server also needs two more variables:
   submissions pass the origin check.
 - `BODY_SIZE_LIMIT=20M`: the default limit of 512 kB is too small for recordings and files.
 
+## iPhone app
+
+The app in `mobile/` shows the deployed site. GitHub builds it, and SideStore signs and
+installs it.
+
+1. On GitHub, open **Actions**, then **iPhone app**, then the latest run, and download
+   `Stuff.ipa` on the phone.
+2. In SideStore, open **My Apps**, tap **+**, and choose the file. SideStore must refresh
+   the app every 7 days.
+3. Open the app, sign in, and allow the microphone at the first recording.
+4. To pair Pi, scan the laptop's code with the camera, then choose **open the code in the
+   app** in Safari.
+5. For the action button, make a Shortcut with **Open App** and choose Stuff.
+
 ## How it fits together
 
 `CLAUDE.md` maps the design: accounts and encryption, the voice capture pipeline,

@@ -1,0 +1,12 @@
+{
+	"appId": "com.ishammahajan.stuff",
+	"appName": "Stuff",
+	"webDir": "www",
+	"server": {
+		"url": "https://web-production-56f07443.up.railway.app",
+		"errorPath": "index.html"
+	},
+	"ios": {
+		"limitsNavigationsToAppBoundDomains": true
+	}
+}

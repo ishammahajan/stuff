@@ -1,0 +1,49 @@
+# Builds the iPhone app without signing it. SideStore signs it on the phone.
+name: iPhone app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npx --yes pnpm@10.30.3 install --frozen-lockfile
+      - run: npx cap sync ios
+      - name: Build
+        run: >
+          xcodebuild build
+          -project ios/App/App.xcodeproj
+          -scheme App
+          -configuration Release
+          -sdk iphoneos
+          -derivedDataPath build
+          CURRENT_PROJECT_VERSION=${{ github.run_number }}
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_REQUIRED=NO
+          CODE_SIGN_IDENTITY=""
+      - name: Package
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app build/Payload/
+          cd build && zip -qry Stuff.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          path: mobile/build/Stuff.ipa
+          archive: false
+          if-no-files-found: error

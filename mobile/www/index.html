@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- The app shows this page when the site can't be loaded. Capacitor also requires an index.html. -->
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Stuff</title>
+		<style>
+			:root {
+				color-scheme: light dark;
+			}
+			body {
+				margin: 0;
+				padding: 30vh 1.5rem 0;
+				background: light-dark(#f6f6f4, #111214);
+				color: light-dark(#17181a, #ececec);
+				font-family: system-ui, sans-serif;
+				text-align: center;
+			}
+			button {
+				padding: 0.7rem 1.4rem;
+				border: 0;
+				border-radius: 999px;
+				background: light-dark(#2f5fe0, #7da2ff);
+				color: light-dark(#ffffff, #0d1220);
+				font: inherit;
+			}
+		</style>
+	</head>
+	<body>
+		<h1>Can’t reach Stuff</h1>
+		<p>Check your connection.</p>
+		<button>Try again</button>
+		<script>
+			// The same address as `server.url` in capacitor.config.json.
+			const retry = () => location.replace('https://web-production-56f07443.up.railway.app/');
+			document.querySelector('button').onclick = retry;
+			addEventListener('online', retry);
+		</script>
+	</body>
+</html>
