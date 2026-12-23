@@ -603,8 +603,16 @@ statements.
 
 - Railway project `stuff`, service `web` (plus `Postgres`), at
   https://web-production-56f07443.up.railway.app. There is no custom domain.
+- **Ask before every release.** Say what will be committed, pushed, and deployed, and
+  wait for a clear yes. Approval covers that release only. Then do all of it yourself,
+  because the user may be on their phone without the laptop.
 - Deploy from this folder with `railway up --service web --detach`. The service is
-  not connected to GitHub.
+  not connected to GitHub. Check with `railway deployment list --service web` that the
+  deployment succeeded.
+- When the Pi protocol changed, the hub must restart after the deployment succeeds.
+  Include it in the same approval, and follow **Releasing hub changes** in
+  `~/dev/utils/pi-workbench/AGENTS.md`. Never restart `pi-hub` directly from a session,
+  because that ends the session.
 - The Railway CLI remembers the linked project by folder path. After the folder
   moves, run
   `railway link --project ccfe2f39-cd6b-4928-9337-785d58e155cb --environment production --service web`
