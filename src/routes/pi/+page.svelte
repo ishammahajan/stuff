@@ -255,6 +255,31 @@
 
 <svelte:document {onvisibilitychange} />
 
+<!-- The actions are past the right edge, and a left swipe scrolls them into view. -->
+{#snippet row(id: string, label: string, detail: string, status: keyof typeof STATUS, card: boolean)}
+	<div class="row" class:card>
+		<button class="open" disabled={busy || status === 'stopping'} onclick={() => open(id, status)}>
+			<span class="name">{label}</span>
+			<span class="muted">{detail}</span>
+		</button>
+		<div class="actions">
+			{#if status !== 'stopped' && status !== 'stopping'}
+				<button class="small" aria-label="Stop {label}" disabled={busy} onclick={() => stop(id)}>
+					Stop
+				</button>
+			{/if}
+			<button
+				class="small danger"
+				aria-label="Delete {label}"
+				disabled={busy}
+				onclick={() => remove(id, label)}
+			>
+				Delete
+			</button>
+		</div>
+	</div>
+{/snippet}
+
 <main>
 	<header>
 		{#if openId}
@@ -338,10 +363,7 @@
 			<section>
 				<h2>Waiting for you</h2>
 				{#each waiting as item (item.id)}
-					<button class="session" onclick={() => show(item.id)}>
-						<span class="name">{item.name}</span>
-						<span class="muted">{item.folder} · {since(item.waitingSince)}</span>
-					</button>
+					{@render row(item.id, item.name, `${item.folder} · ${since(item.waitingSince)}`, item.status, true)}
 				{:else}
 					<p class="muted">No turns are waiting.</p>
 				{/each}
@@ -350,10 +372,7 @@
 				<section>
 					<h2>Running</h2>
 					{#each others as item (item.id)}
-						<button class="session" onclick={() => show(item.id)}>
-							<span class="name">{item.name}</span>
-							<span class="muted">{item.folder} · {STATUS[item.status]}</span>
-						</button>
+						{@render row(item.id, item.name, `${item.folder} · ${STATUS[item.status]}`, item.status, true)}
 					{/each}
 				</section>
 			{/if}
@@ -370,27 +389,8 @@
 							>
 							{#each project.sessions as item (item.id)}
 								{@const label = item.name || item.firstMessage || 'New session'}
-								<div class="stored">
-									<button
-										class="open"
-										disabled={busy || item.status === 'stopping'}
-										onclick={() => open(item.id, item.status)}
-									>
-										<span class="name">{label}</span>
-										<span class="muted">
-											{[STATUS[item.status], since(item.modified)].filter(Boolean).join(' · ')}
-										</span>
-									</button>
-									{#if item.status !== 'stopped' && item.status !== 'stopping'}
-										<button class="small" disabled={busy} onclick={() => stop(item.id)}>Stop</button>
-									{/if}
-									<button
-										class="small"
-										aria-label="Delete {label}"
-										disabled={busy}
-										onclick={() => remove(item.id, label)}>×</button
-									>
-								</div>
+								{@const detail = [STATUS[item.status], since(item.modified)].filter(Boolean).join(' · ')}
+								{@render row(item.id, label, detail, item.status, false)}
 							{/each}
 						</details>
 					{/each}
@@ -480,19 +480,28 @@
 		margin-bottom: 0.5rem;
 	}
 
-	.session {
+	.row {
 		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		width: 100%;
+		align-items: center;
 		margin-bottom: 0.5rem;
-		padding: 0.8rem 1rem;
+		overflow: auto hidden;
+		overscroll-behavior-x: contain;
+		scroll-snap-type: x mandatory;
+		scrollbar-width: none;
+	}
+
+	.card {
 		border: 1px solid var(--border);
 		border-radius: 0.9rem;
 		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		text-align: left;
+	}
+
+	.actions {
+		display: flex;
+		flex-shrink: 0;
+		gap: 0.5rem;
+		padding: 0 0.5rem;
+		scroll-snap-align: end;
 	}
 
 	.project {
@@ -507,7 +516,6 @@
 		margin-bottom: 0.5rem;
 	}
 
-	.stored,
 	form {
 		display: flex;
 		align-items: center;
@@ -517,16 +525,28 @@
 
 	.open {
 		display: flex;
-		flex: 1;
+		flex: 0 0 100%;
 		flex-direction: column;
 		gap: 0.2rem;
 		min-width: 0;
 		padding: 0.5rem 0;
+		scroll-snap-align: start;
 		border: 0;
 		background: none;
 		color: inherit;
 		font: inherit;
 		text-align: left;
+	}
+
+	.card .open {
+		padding: 0.8rem 1rem;
+	}
+
+	/* With a mouse there is no swipe, so the actions are always in view. */
+	@media (hover: hover) {
+		.open {
+			flex: 1;
+		}
 	}
 
 	.small {
@@ -538,6 +558,11 @@
 		color: inherit;
 		font: inherit;
 		font-size: 0.875rem;
+	}
+
+	.danger {
+		border-color: var(--danger);
+		color: var(--danger);
 	}
 
 	input {

@@ -450,6 +450,8 @@ decision 010 there). The hub connects out to this app, which relays messages.
   mail links work, and images become links.
 - `src/routes/pi/+page.svelte` lists waiting and running sessions, and the laptop's
   projects with their newest sessions: start, resume, stop, delete, and add a folder.
+  Swiping a session left reveals Stop and Delete. The row is a sideways scroll
+  container, so this needs no script. With a mouse the buttons are always in view.
   None of this changes what the hub window on the laptop shows.
 - `src/lib/PiTurnView.svelte` shows a session's turn, live while Pi works, with its
   comments and the reply. Unsent comments and replies are kept per session while the
