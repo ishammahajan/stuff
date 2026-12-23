@@ -439,7 +439,16 @@ decision 010 there). The hub connects out to this app, which relays messages.
   and DELETE to unpair) with its session.
 - `src/lib/markdown.ts` renders Pi's Markdown: raw HTML is shown as text, only web and
   mail links work, and images become links.
-- The pill is hidden on `/pi` (its `hidden` prop) unless it is recording or sending,
+- `src/lib/PiTurnView.svelte` shows a turn with its comments and the reply. Unsent
+  comments and replies are kept per turn while the page is open.
+- **Comments:** `src/lib/pi-units.ts` marks each paragraph, list item, code block, and
+  table as a unit. Swiping a unit left opens a comment, and swiping further starts
+  dictating it. A mouse click opens a comment too. Units have `touch-action: pan-y`, so
+  scrolling still works.
+- **Dictation:** the pill on `/pi` dictates the reply. `src/lib/microphone.ts` turns the
+  microphone into 16 kHz PCM, and `src/lib/pi-dictation.svelte.ts` sends it encrypted to
+  the hub, which transcribes it with the laptop's own keys and sends the text back.
+- The memo pill is hidden on `/pi` (its `hidden` prop) unless it is recording or sending,
   because a recording there would be filed as a memo.
 
 ### iPhone app
@@ -557,13 +566,8 @@ Remove each point from this section as it lands, and describe the result in **Ma
 
 ### Pi, remaining parts
 
-In this order:
-
-1. **Comments and dictation:** a short left swipe on a block opens a text comment, and a
-   long one starts a dictated comment. The pill dictates the reply on `/pi`. The phone's
-   audio goes to the hub's own transcription.
-2. **Live turns, the session manager, tool fields, the context bar, and the `/` menu**, as
-   in the hub window.
+- **Live turns, the session manager, tool fields, the context bar, and the `/` menu**, as
+  in the hub window.
 
 ### Budget, remaining parts
 

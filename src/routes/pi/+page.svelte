@@ -3,7 +3,6 @@
 	import { browser } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { renderMarkdown } from '#lib/markdown.ts';
 	import {
 		isSecret,
 		loadKeys,
@@ -13,6 +12,8 @@
 		type PiSession,
 		type PiTurn
 	} from '#lib/pi-link.ts';
+	import { compareUnits } from '#lib/pi-units.ts';
+	import PiTurnView, { type PiDraft } from '#lib/PiTurnView.svelte';
 
 	const STATUS = { starting: 'Starting', idle: 'Idle', working: 'Working', waiting: 'Waiting' };
 
@@ -27,12 +28,12 @@
 	/** Null until the laptop sends the list. */
 	let sessions = $state<PiSession[] | null>(null);
 	let turn = $state<PiTurn | null>(null);
-	/** Unsent replies by turn, kept while the page is open. */
-	let drafts = $state<Record<string, string>>({});
+	/** Unsent replies and comments by turn, kept while the page is open. */
+	let drafts = $state<Record<string, PiDraft>>({});
 	let busy = $state(false);
 	let message = $state('');
 	let notice = $state('');
-	let link: PiLink | undefined;
+	let link = $state.raw<PiLink>();
 
 	let openId = $derived(page.state.piSession);
 	let session = $derived(sessions?.find(({ id }) => id === openId));
@@ -131,8 +132,10 @@
 			.request({ type: 'open', session: id })
 			.then((result) => {
 				if (!current) return;
-				if (result.turn) turn = result.turn;
-				else message = result.message ?? 'The turn could not be opened.';
+				if (result.turn) {
+					drafts[result.turn.id] ??= { reply: '', comments: [] };
+					turn = result.turn;
+				} else message = result.message ?? 'The turn could not be opened.';
 			})
 			.catch((error: Error) => {
 				if (current) message = error.message;
@@ -145,11 +148,20 @@
 	const send = () =>
 		run(async () => {
 			const answering = turn;
-			const reply = answering && drafts[answering.id]?.trim();
-			if (!answering || !reply || !link) return;
-			const result = await link.request({ type: 'reply', turnId: answering.id, reply });
+			if (!answering || !link) return;
+			const { reply, comments } = drafts[answering.id];
+			const annotations = comments
+				.filter(({ text }) => text.trim())
+				.sort((a, b) => compareUnits(a.unit, b.unit))
+				.map(({ quote, text }) => ({ quote, comment: text.trim() }));
+			const result = await link.request({
+				type: 'reply',
+				turnId: answering.id,
+				reply: reply.trim(),
+				annotations
+			});
 			if (result.status >= 300) throw new Error(result.message ?? 'The reply was not delivered.');
-			delete drafts[answering.id];
+			drafts[answering.id] = { reply: '', comments: [] };
 			// 202: Pi was busy, so the reply waits in its editor on the laptop.
 			notice = result.status === 200 ? 'Sent.' : (result.message ?? 'Delivered.');
 			if (turn === answering) history.back();
@@ -222,41 +234,17 @@
 		</p>
 	{:else if openId}
 		<h1>{session?.name ?? 'Pi'}</h1>
-		{#if turn}
-			<article>
-				{#each turn.blocks as block, index (index)}
-					{#if block.kind === 'tool'}
-						<p class="tool">{block.name}{block.isError ? ' (failed)' : ''}</p>
-					{:else if block.kind === 'text'}
-						<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes HTML -->
-						<div class="text">{@html renderMarkdown(block.text)}</div>
-					{:else}
-						<details>
-							<summary>Thinking</summary>
-							<p class="thinking">{block.text}</p>
-						</details>
-					{/if}
-				{/each}
-			</article>
-			{#if answered && !busy}
-				<p class="notice">This turn is no longer waiting for a reply.</p>
-			{/if}
-			<form
-				onsubmit={(event) => {
-					event.preventDefault();
-					send();
-				}}
-			>
-				<textarea
-					rows="4"
-					aria-label="Reply"
-					placeholder="Reply to Pi"
-					bind:value={drafts[turn.id]}
-				></textarea>
-				<button class="primary" disabled={busy || answered || !drafts[turn.id]?.trim()}>
-					{busy ? 'Sending…' : 'Send'}
-				</button>
-			</form>
+		{#if turn && link}
+			{#key turn.id}
+				<PiTurnView
+					{turn}
+					bind:draft={drafts[turn.id]}
+					{link}
+					{busy}
+					{answered}
+					onsend={send}
+				/>
+			{/key}
 		{:else if !message}
 			<p class="muted">Loading…</p>
 		{/if}
@@ -413,90 +401,12 @@
 		font-size: 0.875rem;
 	}
 
-	form {
-		display: grid;
-		justify-items: end;
-		gap: 0.5rem;
-		margin-top: 1.25rem;
-	}
-
-	textarea {
-		width: 100%;
-		padding: 0.75rem;
-		border: 1px solid var(--border);
-		border-radius: 0.75rem;
-		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		/* Safari zooms in on fields with smaller text. */
-		font-size: 1rem;
-		resize: vertical;
-	}
-
-	article {
-		overflow-wrap: anywhere;
-	}
-
-	.thinking {
-		color: var(--muted);
-		font-size: 0.875rem;
-		white-space: pre-wrap;
-	}
-
-	summary,
-	.tool {
-		margin: 0.5rem 0;
-		color: var(--muted);
-		font-size: 0.8125rem;
-	}
-
-	.tool {
-		font-family: ui-monospace, monospace;
-	}
-
-	code,
-	.text :global(code) {
+	code {
 		padding: 0.1em 0.3em;
 		border-radius: 0.3rem;
 		background: color-mix(in srgb, var(--muted) 18%, transparent);
 		font-family: ui-monospace, monospace;
 		font-size: 0.875em;
 		overflow-wrap: anywhere;
-	}
-
-	.text :global(pre) {
-		padding: 0.75rem;
-		border: 1px solid var(--border);
-		border-radius: 0.6rem;
-		background: var(--surface);
-		/* Wrapped, so a sideways swipe on a block stays free for comments. */
-		white-space: pre-wrap;
-	}
-
-	.text :global(pre code) {
-		padding: 0;
-		background: none;
-	}
-
-	.text :global(table) {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 0.875rem;
-	}
-
-	.text :global(:is(th, td)) {
-		padding: 0.35rem 0.5rem;
-		border: 1px solid var(--border);
-		text-align: left;
-		vertical-align: top;
-	}
-
-	.text :global(a) {
-		color: var(--accent);
-	}
-
-	.text :global(:is(h1, h2, h3)) {
-		margin: 1.25rem 0 0.5rem;
-		font-size: 1.125rem;
 	}
 </style>

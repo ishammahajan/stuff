@@ -31,6 +31,16 @@ export interface PiResult {
 	turn?: PiTurn;
 }
 
+/** Progress of a dictation. `text` is everything heard so far. */
+export interface PiDictation {
+	dictation: string;
+	text?: string;
+	notice?: string;
+	/** The dictation is over, and `text` is final. */
+	done?: boolean;
+	error?: string;
+}
+
 interface Keys {
 	toHub: CryptoKey;
 	toPhone: CryptoKey;
@@ -46,7 +56,7 @@ const MAX_AGE_MS = 5 * 60_000;
 /** A reply can take the hub up to a few seconds to hand to Pi. */
 const ANSWER_MS = 20_000;
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
 	let binary = '';
 	for (let i = 0; i < bytes.length; i += 0x8000) {
 		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -135,6 +145,8 @@ export async function unpair(): Promise<void> {
 
 /** A live connection to the hub, through the relay. */
 export class PiLink {
+	/** Called with the progress of a dictation, while there is one. */
+	onDictation: ((message: PiDictation) => void) | undefined;
 	#keys: Keys;
 	#onOnline: (online: boolean) => void;
 	#onSessions: (sessions: PiSession[]) => void;
@@ -194,32 +206,19 @@ export class PiLink {
 		if (message.type === 'result') {
 			this.#pending.get(String(message.request))?.(message as unknown as PiResult);
 		}
+		if (message.type === 'dictation') this.onDictation?.(message as unknown as PiDictation);
 	}
 
 	/** Sends a request and waits for the hub's answer. Throws with a message to show. */
 	async request(message: { type: string } & Record<string, unknown>): Promise<PiResult> {
 		const id = crypto.randomUUID();
-		const iv = crypto.getRandomValues(new Uint8Array(12));
-		const plain = new TextEncoder().encode(JSON.stringify({ ...message, id, at: Date.now() }));
-		const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.#keys.toHub, plain);
-		const data = new Uint8Array(iv.length + sealed.byteLength);
-		data.set(iv);
-		data.set(new Uint8Array(sealed), iv.length);
-
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const answer = new Promise<PiResult | null>((resolve) => {
 			this.#pending.set(id, resolve);
 			timer = setTimeout(() => resolve(null), ANSWER_MS);
 		});
 		try {
-			const response = await fetch('/api/pi/send', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ data: toBase64(data) })
-			}).catch(() => {
-				throw new Error('Could not reach Stuff. Check your connection.');
-			});
-			await check(response);
+			await this.post(message, id);
 			const result = await answer;
 			if (!result) throw new Error('Your laptop did not answer. The request may still have arrived.');
 			return result;
@@ -227,5 +226,26 @@ export class PiLink {
 			clearTimeout(timer);
 			this.#pending.delete(id);
 		}
+	}
+
+	/** Sends a message without waiting for an answer. Throws when the relay can't pass it on. */
+	async post(
+		message: { type: string } & Record<string, unknown>,
+		id: string = crypto.randomUUID()
+	): Promise<void> {
+		const iv = crypto.getRandomValues(new Uint8Array(12));
+		const plain = new TextEncoder().encode(JSON.stringify({ ...message, id, at: Date.now() }));
+		const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.#keys.toHub, plain);
+		const data = new Uint8Array(iv.length + sealed.byteLength);
+		data.set(iv);
+		data.set(new Uint8Array(sealed), iv.length);
+		const response = await fetch('/api/pi/send', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ data: toBase64(data) })
+		}).catch(() => {
+			throw new Error('Could not reach Stuff. Check your connection.');
+		});
+		await check(response);
 	}
 }
