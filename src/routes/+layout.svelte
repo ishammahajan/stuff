@@ -10,6 +10,8 @@
 	// Pages a signed-out visitor sees have no pill.
 	const SIGNED_OUT = ['/login', '/join/', '/recover'];
 	let signedIn = $derived(!SIGNED_OUT.some((path) => page.url.pathname.startsWith(path)));
+	// Replies to Pi are typed there, and a recording would be filed as a memo instead.
+	let onPi = $derived(page.url.pathname === '/pi');
 </script>
 
 <svelte:head>
@@ -24,7 +26,7 @@
 	<div class="with-pill">
 		{@render children()}
 	</div>
-	<Pill />
+	<Pill hidden={onPi} />
 {:else}
 	{@render children()}
 {/if}

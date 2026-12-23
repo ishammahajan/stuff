@@ -5,7 +5,8 @@
 		{ name: 'Tasks', description: 'Things to do', href: '/tasks' },
 		{ name: 'Knowledge', description: 'Ideas and recommendations', href: '/knowledge' },
 		{ name: 'Budget', description: 'Spending and income', href: '/budget' },
-		{ name: 'Gym', description: 'Workouts and your trainer', href: '/gym' }
+		{ name: 'Gym', description: 'Workouts and your trainer', href: '/gym' },
+		{ name: 'Pi', description: 'Turns waiting on your laptop', href: '/pi' }
 	];
 </script>
 

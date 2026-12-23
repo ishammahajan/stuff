@@ -10,7 +10,10 @@ declare global {
 			account: Account | null;
 		}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** The Pi session whose turn is open on `/pi`, so going back returns to the list. */
+			piSession?: string;
+		}
 		// interface Platform {}
 	}
 }

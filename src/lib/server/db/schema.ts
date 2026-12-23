@@ -151,6 +151,17 @@ export const calendarFeeds = pgTable('calendar_feeds', {
 	body: bytea('body').notNull()
 });
 
+// The Pi hub each user has paired. Messages between it and the phone are only relayed
+// (`src/lib/server/pi-relay.ts`), never stored, so there is no content here.
+export const piHubs = pgTable('pi_hubs', {
+	userId: uuid('user_id')
+		.primaryKey()
+		.references(() => users.id, { onDelete: 'cascade' }),
+	// SHA-256 of the token the hub identifies itself with.
+	tokenHash: text('token_hash').notNull().unique(),
+	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+});
+
 // Every change made to the records, by a capture or by a tap on a utility screen,
 // so each one can be undone.
 export const operations = pgTable(

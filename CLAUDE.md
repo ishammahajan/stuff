@@ -64,8 +64,8 @@ The parts:
   - Each session row stores the data key wrapped by a key derived from the cookie
     token. The database keeps only the token's SHA-256.
 - `src/hooks.server.ts`: sets `locals.account` (`{ id, key }`) from the session
-  cookie. Everything except `/login`, `/join/*`, `/recover`, and `/calendar/*`
-  requires it: pages redirect to `/login`, and `/api/*` returns 401 JSON.
+  cookie. Everything except `/login`, `/join/*`, `/recover`, `/calendar/*`,
+  and `/api/pi/hub` (see **Pi**) requires it: pages redirect to `/login`, and `/api/*` returns 401 JSON.
 - Sign-up is by invite only. `pnpm invite` (`scripts/invite.ts`) prints a one-time
   link to `/join/<token>` that is valid for 7 days. The invitee chooses their own
   password, and then sees their recovery code once.
@@ -416,6 +416,32 @@ calendar subscription. The phone's Calendar fetches a feed and rings its alarms.
 - `/tasks/calendar` makes the link (shown once, with a `webcal:` subscribe button
   and setup steps), replaces it (the old link stops working), or turns it off.
 
+### Pi
+
+`/pi` reads and answers the Pi coding agent sessions running on the user's laptop. The
+laptop's side is the session hub in `~/dev/utils/pi-workbench` (`hub/remote.ts`, and
+decision 010 there). The hub connects out to this app, which relays messages.
+
+- **This server must never be able to read or forge a message**, because a message can
+  make Pi run commands. The messages are encrypted between the phone and the hub, and
+  are never stored or logged.
+- **Pairing:** `hub/pi-hub.ts pair <address>` on the laptop shows a QR code of
+  `/pi#<secret>`. The page takes the secret out of the address, asks for confirmation,
+  and derives a key for each direction and the hub's token. Only the token is sent here.
+  The keys stay in the phone's IndexedDB, not extractable. Signing in redirects to the
+  dashboard and loses the secret, so the user signs in before scanning.
+- `src/lib/pi-link.ts` is the phone's half of the protocol. It must change together
+  with `hub/remote.ts`.
+- `src/lib/server/pi-relay.ts` holds the open streams in memory, so the app must run as
+  one instance. `pi_hubs` keeps one hub per user, by the SHA-256 of its token.
+- Routes: the hub uses `/api/pi/hub` (GET stream, POST message) with its bearer token.
+  The phone uses `/api/pi/events` (stream), `/api/pi/send`, and `/api/pi/pair` (POST,
+  and DELETE to unpair) with its session.
+- `src/lib/markdown.ts` renders Pi's Markdown: raw HTML is shown as text, only web and
+  mail links work, and images become links.
+- The pill is hidden on `/pi` (its `hidden` prop) unless it is recording or sending,
+  because a recording there would be filed as a memo.
+
 ### Settings
 
 Per-user settings live in `users.settings`, encrypted JSON (`Settings` in
@@ -472,8 +498,8 @@ to be fresh. Fetch that data from the client instead, as the recent panel does.
 ### Data
 
 - `src/lib/server/db/schema.ts` defines the tables: `users`, `invites`, `sessions`,
-  `captures`, `records`, `operations`, `passages`, `calendar_feeds`, and
-  `statement_rows`. Each encrypted column notes its context string.
+  `captures`, `records`, `operations`, `passages`, `calendar_feeds`,
+  `statement_rows`, and `pi_hubs`. Each encrypted column notes its context string.
 - `records` is shared by all utilities. Each row has a user, a type, timestamps,
   `completed_at` for tasks, and an encrypted body (`ItemFields`). Totals and
   searches run in memory after decryption. A utility may get its own table when
@@ -506,6 +532,17 @@ Remove each point from this section as it lands, and describe the result in **Ma
 - **Model provider:** stay on OpenRouter. Calling Google directly, so that only
   Google receives the audio, was considered and rejected on 2026-11-18.
 - **URLs in Knowledge:** saving an article from a link was put off.
+
+### Pi, remaining parts
+
+In this order:
+
+1. **Comments and dictation:** a short left swipe on a block opens a text comment, and a
+   long one starts a dictated comment. The pill dictates the reply on `/pi`. The phone's
+   audio goes to the hub's own transcription.
+2. **Live turns, the session manager, tool fields, the context bar, and the `/` menu**, as
+   in the hub window.
+3. **Notifications** when a turn finishes: left for a later iOS app.
 
 ### Budget, remaining parts
 

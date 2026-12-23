@@ -6,6 +6,9 @@
 	import { recent } from '#lib/recent.svelte.ts';
 	import RecentPanel from '#lib/RecentPanel.svelte';
 
+	/** Hides the pill on a screen that has no use for it, once nothing is in progress. */
+	let { hidden = false }: { hidden?: boolean } = $props();
+
 	// Recordings stop and send at this length.
 	const MAX_SECONDS = 180;
 	// A press longer than this records like a walkie-talkie and sends on release.
@@ -39,6 +42,7 @@
 	let message = $state('');
 	/** A file waiting to be sent, alone or with the next recording. */
 	let attachment = $state<File | null>(null);
+	let concealed = $derived(hidden && phase === 'idle' && uploads === 0 && !message);
 	let canvas: HTMLCanvasElement;
 	let picker: HTMLInputElement;
 	let pill: HTMLButtonElement;
@@ -193,12 +197,13 @@
 
 	function onpaste(event: ClipboardEvent) {
 		const file = event.clipboardData?.files[0];
-		if (!file || isTyping(event.target)) return;
+		if (concealed || !file || isTyping(event.target)) return;
 		event.preventDefault();
 		attach(file);
 	}
 
-	const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+	const carriesFiles = (event: DragEvent) =>
+		!concealed && (event.dataTransfer?.types.includes('Files') ?? false);
 
 	function ondragover(event: DragEvent) {
 		if (carriesFiles(event)) event.preventDefault();
@@ -265,14 +270,14 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		if (event.code !== 'Space' || isTyping(event.target)) return;
+		if (concealed || event.code !== 'Space' || isTyping(event.target)) return;
 		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
 		if (!event.repeat) pressDown(null);
 	}
 
 	function onkeyup(event: KeyboardEvent) {
-		if (event.code !== 'Space' || isTyping(event.target)) return;
+		if (concealed || event.code !== 'Space' || isTyping(event.target)) return;
 		// Keeps Space from also clicking a focused button.
 		event.preventDefault();
 		pressUp();
@@ -329,7 +334,7 @@
 
 	// Draws the idle line once the pill has its idle colour.
 	$effect(() => {
-		if (phase === 'idle') drawFlat();
+		if (phase === 'idle' && !concealed) drawFlat();
 	});
 
 	// Lets a utility screen find the pill and start a recording when items are dropped on it.
@@ -356,7 +361,7 @@
 
 <svelte:window {onkeydown} {onkeyup} {onpaste} {ondragover} {ondrop} />
 
-<div class="dock">
+<div class="dock" class:concealed>
 	{#if recent.open}
 		<RecentPanel />
 	{/if}
@@ -453,6 +458,10 @@
 		width: max-content;
 		max-width: calc(100vw - 2rem);
 		z-index: 10;
+	}
+
+	.dock.concealed {
+		display: none;
 	}
 
 	.row {
