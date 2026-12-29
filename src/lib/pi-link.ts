@@ -8,7 +8,7 @@
  * Raised with every change that the other half must know about. The hub sends its own
  * number on connecting, so an outdated half is named instead of quietly failing.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface PiSession {
 	id: string;
@@ -23,7 +23,7 @@ export interface PiSession {
 /** A tool's fields by name. A value is null while the field is not chosen to be shown. */
 export type PiFields = Record<string, string | null>;
 
-export type PiBlock =
+export type PiBlock = (
 	| { kind: 'text' | 'thinking'; text: string }
 	| {
 			kind: 'tool';
@@ -32,7 +32,11 @@ export type PiBlock =
 			running?: boolean;
 			input: PiFields;
 			output: PiFields;
-	  };
+	  }
+) & {
+	/** Files the block names that can be opened: absolute paths by the name in the text. */
+	files?: Record<string, string>;
+};
 
 /** Details of a session. Everything but the folder may be unknown. */
 export interface PiInfo {
@@ -92,6 +96,19 @@ export interface PiResult {
 	session?: string;
 	/** Number of the last update of a watch. */
 	n?: number;
+}
+
+/** Part of a file on the laptop, from the requested position. */
+export interface PiFilePart {
+	kind: 'text' | 'image' | 'binary';
+	/** Media type of an image. */
+	mime?: string;
+	/** Size of the whole file in bytes. */
+	size: number;
+	/** Changes when the file is written. */
+	modified: number;
+	/** Empty for a binary file, and at the end of the file. */
+	bytes: Uint8Array<ArrayBuffer>;
 }
 
 /** A change to a watched session, with only what is new. */
@@ -378,6 +395,14 @@ export class PiLink {
 		}
 		if (message.type === 'state') this.#update(message as unknown as PiUpdate);
 		if (message.type === 'dictation') this.onDictation?.(message as unknown as PiDictation);
+	}
+
+	/** Reads a part of a file from byte `offset`. Throws with a message to show. */
+	async readFile(path: string, offset: number): Promise<PiFilePart> {
+		const result = await this.request({ type: 'file', path, offset });
+		if (result.status !== 200) throw new Error(result.message ?? 'The laptop could not read this file.');
+		const { data, ...part } = result as unknown as Omit<PiFilePart, 'bytes'> & { data: string };
+		return { ...part, bytes: fromBase64(data) };
 	}
 
 	/** Sends a request and waits for the hub's answer. Throws with a message to show. */

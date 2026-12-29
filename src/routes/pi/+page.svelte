@@ -14,7 +14,9 @@
 		type PiSession,
 		type PiView
 	} from '#lib/pi-link.ts';
+	import type { PiFile } from '#lib/pi-files.ts';
 	import { compareUnits } from '#lib/pi-units.ts';
+	import PiFileViewer from '#lib/PiFileViewer.svelte';
 	import PiContextBar from '#lib/PiContextBar.svelte';
 	import PiTurnView, { type PiDraft } from '#lib/PiTurnView.svelte';
 
@@ -143,6 +145,10 @@
 		await goto('/pi', { state: { piSession: id }, shallow: true });
 		scrollTo(0, 0);
 	}
+
+	/** Shows a file over the session. Going back closes it. */
+	const onfile = (piFile: PiFile) =>
+		void goto('/pi', { state: { piSession: openId, piFile }, shallow: true });
 
 	/** Asks the hub to do something with a session or folder. */
 	async function act(action: Record<string, unknown>) {
@@ -354,7 +360,7 @@
 		{/if}
 		{#if view && link && drafts[openId]}
 			{#key openId}
-				<PiTurnView {view} bind:draft={drafts[openId]} {link} {busy} onsend={send} />
+				<PiTurnView {view} bind:draft={drafts[openId]} {link} {busy} onsend={send} {onfile} />
 			{/key}
 		{:else if !message}
 			<p class="muted">Loading…</p>
@@ -424,6 +430,12 @@
 		<button class="unpair" disabled={busy} onclick={endPairing}>Unpair</button>
 	{/if}
 </main>
+
+{#if page.state.piFile && link}
+	{#key page.state.piFile}
+		<PiFileViewer {link} {...page.state.piFile} onclose={() => history.back()} />
+	{/key}
+{/if}
 
 <style>
 	main {

@@ -20,6 +20,7 @@
 	import { flushSync, onDestroy, tick } from 'svelte';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { Dictation } from '#lib/pi-dictation.svelte.ts';
+	import { linkFiles, type PiFile } from '#lib/pi-files.ts';
 	import type { PiBlock, PiLink, PiView } from '#lib/pi-link.ts';
 	import { keytermsIn, markUnits, swipeUnits } from '#lib/pi-units.ts';
 
@@ -29,8 +30,9 @@
 		link: PiLink;
 		busy: boolean;
 		onsend: () => void;
+		onfile: (file: PiFile) => void;
 	}
-	let { view, draft = $bindable(), link, busy, onsend }: Props = $props();
+	let { view, draft = $bindable(), link, busy, onsend, onfile }: Props = $props();
 
 	const dictation = new Dictation();
 	let article: HTMLElement;
@@ -159,7 +161,12 @@
 	};
 </script>
 
-{#snippet fields(tool: string, side: 'input' | 'output', values: Record<string, string | null>)}
+{#snippet fields(
+	tool: string,
+	side: 'input' | 'output',
+	values: Record<string, string | null>,
+	files: PiBlock['files']
+)}
 	{@const names = Object.keys(values)}
 	{#if names.length}
 		<div class="names">
@@ -175,7 +182,10 @@
 		</div>
 		{#each names.filter((name) => values[name] !== null) as name (name)}
 			<p class="field">{name}</p>
-			<pre class="value">{values[name]}</pre>
+			<!-- Made again for a new value, because the links replace its text. -->
+			{#key values[name]}
+				<pre class="value" {@attach (root) => linkFiles(root, files, onfile)}>{values[name]}</pre>
+			{/key}
 		{/each}
 	{/if}
 {/snippet}
@@ -189,13 +199,17 @@
 				<summary>
 					{block.name}{block.running ? ' (running…)' : block.isError ? ' (failed)' : ''}
 				</summary>
-				{@render fields(block.name, 'input', block.input)}
-				{@render fields(block.name, 'output', block.output)}
+				{@render fields(block.name, 'input', block.input, block.files)}
+				{@render fields(block.name, 'output', block.output, block.files)}
 			</details>
 		{:else if block.kind === 'text'}
 			<!-- New text is marked again, because the marks are set on the rendered elements. -->
 			{#key block.text}
-				<div class="text" {@attach (root) => markUnits(root, index)}>
+				<div
+					class="text"
+					{@attach (root) => markUnits(root, index)}
+					{@attach (root) => linkFiles(root, block.files, onfile)}
+				>
 					<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes HTML -->
 					{@html renderMarkdown(block.text)}
 				</div>
@@ -630,8 +644,12 @@
 		vertical-align: top;
 	}
 
-	.text :global(a) {
+	:is(.text, .value) :global(a) {
 		color: var(--accent);
+	}
+
+	article :global(.file) {
+		-webkit-touch-callout: none;
 	}
 
 	.text :global(:is(h1, h2, h3)) {

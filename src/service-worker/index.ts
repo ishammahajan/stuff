@@ -8,8 +8,11 @@ const CACHE = `stuff-${version}`;
 
 const DASHBOARD = '/';
 
+// Workers only highlight files from the laptop, which needs a connection anyway.
 const precached = new Set(
-	[...immutable, ...assets].map((file) => new URL(file.path, self.registration.scope).pathname)
+	[...immutable.filter(({ path }) => !path.includes('/immutable/workers/')), ...assets].map(
+		(file) => new URL(file.path, self.registration.scope).pathname
+	)
 );
 
 self.addEventListener('install', (event) => {

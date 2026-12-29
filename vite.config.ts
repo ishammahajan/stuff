@@ -3,6 +3,8 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+	// The highlighting worker loads each language on demand, which needs modules.
+	worker: { format: 'es' },
 	plugins: [
 		sveltekit({
 			compilerOptions: {

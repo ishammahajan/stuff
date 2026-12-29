@@ -434,8 +434,8 @@ decision 010 there). The hub connects out to this app, which relays messages.
   context sizes, tool fields, and transcription. This app only shows what the hub sends
   and sends back what the user does.
 - `src/lib/pi-link.ts` is the phone's half of the protocol. It must change together
-  with the hub (`hub/remote.ts`, `hub/watches.ts`, and `onPhoneRequest` in
-  `hub/main.ts`). Raise `PROTOCOL_VERSION` in both with every such change: the page
+  with the hub (`hub/remote.ts`, `hub/watches.ts`, `hub/files.ts`, and
+  `onPhoneRequest` in `hub/main.ts`). Raise `PROTOCOL_VERSION` in both with every such change: the page
   compares them and names the half to update. Deploy this app and restart the hub
   together.
 - **Live view:** `PiLink.watch` follows the open session. The hub sends only changed
@@ -460,6 +460,18 @@ decision 010 there). The hub connects out to this app, which relays messages.
 - **Tool calls** show the fields chosen for that tool. The choice is shared with the
   laptop. The hub sends `null` for a field that isn't chosen, so large values stay off the
   network.
+- **Files:** `PiLink.readFile` reads one laptop file in parts of 512 KB. The hub decides
+  what may be read (`hub/files.ts`): files in project folders, and temporary files, such as
+  screenshots, that a session named. It refuses files whose names suggest secrets. `src/lib/PiFileViewer.svelte` shows it over the page and keeps it in memory
+  only: code, rendered Markdown with a Source switch, or an image with zoom
+  (`@panzoom/panzoom`). It opens when `page.state.piFile` is set (a path and an optional
+  line), so the back gesture closes it.
+- **File links:** the hub sends each block's `files`, the names in its text that are files
+  the phone may open. `src/lib/pi-files.ts` makes them tappable in replies and tool calls,
+  with a line number such as `src/app.ts:42`. Other paths stay plain text.
+- `src/lib/highlight.ts` highlights code with Shiki in a worker
+  (`highlight.worker.ts`), which loads each language when it is first needed. To support
+  another language, add it to `LANGUAGES` there. Text over 200,000 characters stays plain.
 - `src/lib/PiContextBar.svelte` shows the session's folder, model, and what fills its
   context. It is in the page's sticky header, with the back button and the connection
   state. The session's name can be long, so it scrolls with the turn.
@@ -540,7 +552,8 @@ The budget is stored in the same JSON and edited on the Budget screen (see
 
 `src/service-worker/index.ts` keeps one cache per deployment (`stuff-${version}`):
 
-- Built and static files are cache-first.
+- Built and static files are cache-first, except the highlighting worker and its
+  languages, which aren't cached.
 - The dashboard (`/`) is stale-while-revalidate, so it opens at once. The first open
   after a deploy can show the previous version.
 - A cached dashboard is dropped when the session ends.
@@ -578,6 +591,9 @@ to be fresh. Fetch that data from the client instead, as the recent panel does.
 ## Decided, not built yet
 
 Remove each point from this section as it lands, and describe the result in **Map**.
+
+- **Pi files:** a Files button on each session opens its project folder, with search by
+  name and the files changed in Git.
 
 - **Richer records:** a record can be any small document, such as a budget
   category with its allocation, a transaction that references a category by ID, or
