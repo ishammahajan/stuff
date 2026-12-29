@@ -109,9 +109,10 @@ The parts:
    **Settings** are listed too, so the model hears and spells them right.
 5. `src/lib/server/openrouter.ts` (`interpretMemo`) sends the audio, the file (an
    image as `image_url`, a PDF as `file`), and instructions to
-   `google/gemini-3.8-flash` on OpenRouter with these tools, in a loop of at most
+   `google/gemini-4-hydrogen` on OpenRouter with these tools, in a loop of at most
    six calls. One call may take up to 4 minutes: planning several workouts at
-   once took up to 3 minutes of reasoning in a test.
+   once took up to 3 minutes of reasoning in a test. The reasoning effort is
+   medium for a capture from the Gym screen and low for any other.
    - `search_records` runs `searchRecords`, a keyword match over the decrypted
      records.
    - `list_records` runs `listRecords`: one type, filtered by date range, tag,

@@ -19,7 +19,8 @@ import {
 } from '../items.ts';
 import type { ListFilter, ProposedOperation } from './records.ts';
 
-const MODEL = 'google/gemini-3.8-flash';
+// Chosen over Gemini 3.8 Flash and 3.5 Flash-Lite in a test on 2026-12-30.
+const MODEL = 'google/gemini-4-hydrogen';
 // One call can run several web searches before it replies, and planning several
 // workouts at once took up to three minutes of reasoning in a test.
 const TIMEOUT_MS = 240_000;
@@ -361,9 +362,14 @@ You are also the speaker's personal trainer. They ask you to plan workouts ("pla
 - Advice goes in answer: brief, specific to the speaker's history, with the reasoning in a sentence. You may search the web for exercise technique or research when it helps.
 `;
 
+/** Whether the speaker recorded on the Gym screen, which sends any of its record types. */
+function onGymScreen({ screen }: FilingContext): boolean {
+	return screen === 'workout' || screen === 'trainer_note' || screen === 'goal';
+}
+
 /** The training summary in the prompt, when the speaker recorded on the Gym screen. */
 function trainingInstructions(context: FilingContext): string {
-	if (context.screen !== 'workout' && context.screen !== 'trainer_note' && context.screen !== 'goal') return '';
+	if (!onGymScreen(context)) return '';
 	return `\n${context.training()}\nThe training summary above already holds every workout ahead, the recent history, all goals, the exercise guides, and all trainer notes, so don't look those up again or call ${TRAINING_TOOL}. Search only for older workouts.\n`;
 }
 
@@ -699,7 +705,11 @@ interface AssistantMessage {
 	tool_calls?: ToolCall[];
 }
 
-async function complete(messages: unknown[], toolChoice: unknown): Promise<AssistantMessage> {
+async function complete(
+	messages: unknown[],
+	toolChoice: unknown,
+	effort: 'low' | 'medium'
+): Promise<AssistantMessage> {
 	const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
 		method: 'POST',
 		signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -707,7 +717,13 @@ async function complete(messages: unknown[], toolChoice: unknown): Promise<Assis
 			Authorization: `Bearer ${OPENROUTER_API_KEY}`,
 			'Content-Type': 'application/json'
 		},
-		body: JSON.stringify({ model: MODEL, messages, tools: TOOLS, tool_choice: toolChoice })
+		body: JSON.stringify({
+			model: MODEL,
+			messages,
+			tools: TOOLS,
+			tool_choice: toolChoice,
+			reasoning: { effort }
+		})
 	});
 
 	const body = await response.text();
@@ -772,11 +788,14 @@ export async function interpretMemo(memo: Memo, context: FilingContext): Promise
 		{ role: 'user', content: memoContent(memo) }
 	];
 
+	// Planning workouts needs more thought than filing a memo.
+	const effort = onGymScreen(context) ? 'medium' : 'low';
+
 	for (let round = 1; round <= MAX_ROUNDS; round++) {
 		// The last round must file, so a model that keeps searching still finishes.
 		const toolChoice =
 			round === MAX_ROUNDS ? { type: 'function', function: { name: FILE_TOOL } } : 'required';
-		const message = await complete(messages, toolChoice);
+		const message = await complete(messages, toolChoice, effort);
 		const calls = message.tool_calls ?? [];
 		if (calls.length === 0) {
 			throw new Error(`The model replied without calling a tool: ${(message.content ?? '').slice(0, 300)}`);
