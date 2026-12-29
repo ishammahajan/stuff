@@ -14,7 +14,12 @@ declare global {
 		interface PageState {
 			/** The Pi session that is open on `/pi`, so going back returns to the list. */
 			piSession?: string;
-			/** The laptop file that is open over it, if any. */
+			/**
+			 * The file browser that is open over it, if any: the session's folder, the folder
+			 * shown, and how many steps back close it.
+			 */
+			piBrowse?: { root: string; path: string; depth: number };
+			/** The laptop file that is open over them, if any. */
 			piFile?: PiFile;
 		}
 		// interface Platform {}

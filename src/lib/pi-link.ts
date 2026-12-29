@@ -8,7 +8,7 @@
  * Raised with every change that the other half must know about. The hub sends its own
  * number on connecting, so an outdated half is named instead of quietly failing.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export interface PiSession {
 	id: string;
@@ -109,6 +109,19 @@ export interface PiFilePart {
 	modified: number;
 	/** Empty for a binary file, and at the end of the file. */
 	bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** A file or folder inside a folder on the laptop. */
+export interface PiEntry {
+	name: string;
+	folder: boolean;
+}
+
+/** A file that differs from the last commit. */
+export interface PiChangedFile {
+	/** Relative to the folder that was asked for. */
+	path: string;
+	change: 'new' | 'changed' | 'deleted';
 }
 
 /** A change to a watched session, with only what is new. */
@@ -403,6 +416,24 @@ export class PiLink {
 		if (result.status !== 200) throw new Error(result.message ?? 'The laptop could not read this file.');
 		const { data, ...part } = result as unknown as Omit<PiFilePart, 'bytes'> & { data: string };
 		return { ...part, bytes: fromBase64(data) };
+	}
+
+	/** Lists a folder, folders first. `more` means the list was cut. */
+	listFolder = (path: string) =>
+		this.#browse<{ entries: PiEntry[]; more: boolean }>({ type: 'folder', path });
+
+	/** Finds files below a folder whose relative path holds every word. */
+	searchFiles = (path: string, query: string) =>
+		this.#browse<{ files: string[]; more: boolean }>({ type: 'search', path, query });
+
+	/** Lists what Git shows as changed below a folder. Outside a repository, `files` is absent. */
+	changedFiles = (path: string) =>
+		this.#browse<{ files?: PiChangedFile[]; more?: boolean }>({ type: 'changes', path });
+
+	async #browse<T>(message: { type: string } & Record<string, unknown>): Promise<T> {
+		const result = await this.request(message);
+		if (result.status !== 200) throw new Error(result.message ?? 'The laptop could not read this folder.');
+		return result as unknown as T;
 	}
 
 	/** Sends a request and waits for the hub's answer. Throws with a message to show. */

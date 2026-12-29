@@ -434,7 +434,7 @@ decision 010 there). The hub connects out to this app, which relays messages.
   context sizes, tool fields, and transcription. This app only shows what the hub sends
   and sends back what the user does.
 - `src/lib/pi-link.ts` is the phone's half of the protocol. It must change together
-  with the hub (`hub/remote.ts`, `hub/watches.ts`, `hub/files.ts`, and
+  with the hub (`hub/remote.ts`, `hub/watches.ts`, `hub/files.ts`, `hub/browse.ts`, and
   `onPhoneRequest` in `hub/main.ts`). Raise `PROTOCOL_VERSION` in both with every such change: the page
   compares them and names the half to update. Deploy this app and restart the hub
   together.
@@ -469,6 +469,12 @@ decision 010 there). The hub connects out to this app, which relays messages.
 - **File links:** the hub sends each block's `files`, the names in its text that are files
   the phone may open. `src/lib/pi-files.ts` makes them tappable in replies and tool calls,
   with a line number such as `src/app.ts:42`. Other paths stay plain text.
+- **File browser:** the Files button of a session opens `src/lib/PiBrowser.svelte` on the
+  session's folder: its folders, a search by name, and the files that Git shows as changed.
+  It is open while `page.state.piBrowse` is set, and each folder is a step in the history,
+  so the back gesture goes up. The hub does the listing and searching
+  (`hub/browse.ts`), leaves out what the phone may not open, and doesn't search files that
+  Git ignores. A changed file opens whole, not as a diff.
 - `src/lib/highlight.ts` highlights code with Shiki in a worker
   (`highlight.worker.ts`), which loads each language when it is first needed. To support
   another language, add it to `LANGUAGES` there. Text over 200,000 characters stays plain.
@@ -591,9 +597,6 @@ to be fresh. Fetch that data from the client instead, as the recent panel does.
 ## Decided, not built yet
 
 Remove each point from this section as it lands, and describe the result in **Map**.
-
-- **Pi files:** a Files button on each session opens its project folder, with search by
-  name and the files changed in Git.
 
 - **Richer records:** a record can be any small document, such as a budget
   category with its allocation, a transaction that references a category by ID, or

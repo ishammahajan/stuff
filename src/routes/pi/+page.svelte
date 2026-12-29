@@ -16,6 +16,7 @@
 	} from '#lib/pi-link.ts';
 	import type { PiFile } from '#lib/pi-files.ts';
 	import { compareUnits } from '#lib/pi-units.ts';
+	import PiBrowser from '#lib/PiBrowser.svelte';
 	import PiFileViewer from '#lib/PiFileViewer.svelte';
 	import PiContextBar from '#lib/PiContextBar.svelte';
 	import PiTurnView, { type PiDraft } from '#lib/PiTurnView.svelte';
@@ -146,9 +147,15 @@
 		scrollTo(0, 0);
 	}
 
-	/** Shows a file over the session. Going back closes it. */
+	/** Shows a file over the session or the file browser. Going back closes it. */
 	const onfile = (piFile: PiFile) =>
-		void goto('/pi', { state: { piSession: openId, piFile }, shallow: true });
+		void goto('/pi', { state: { ...page.state, piFile }, shallow: true });
+
+	/** Shows a folder in the file browser. Going back returns to the one before it. */
+	function browse(root: string, path: string) {
+		const depth = (page.state.piBrowse?.depth ?? 0) + 1;
+		void goto('/pi', { state: { piSession: openId, piBrowse: { root, path, depth } }, shallow: true });
+	}
 
 	/** Asks the hub to do something with a session or folder. */
 	async function act(action: Record<string, unknown>) {
@@ -294,6 +301,10 @@
 			{:else}
 				<a class="back" href="/">‹ Stuff</a>
 			{/if}
+			{#if openId && view?.info}
+				{@const { cwd } = view.info}
+				<button class="small files" onclick={() => browse(cwd, cwd)}>Files</button>
+			{/if}
 			{#if paired}
 				<span class="state" class:online>
 					{online === null ? 'Connecting…' : online ? 'Laptop connected' : 'Laptop not connected'}
@@ -430,6 +441,21 @@
 		<button class="unpair" disabled={busy} onclick={endPairing}>Unpair</button>
 	{/if}
 </main>
+
+{#if page.state.piBrowse && link}
+	{@const { root, path, depth } = page.state.piBrowse}
+	{#key root}
+		<PiBrowser
+			{link}
+			{root}
+			{path}
+			onfolder={(folder) => browse(root, folder)}
+			onfile={(file) => onfile({ path: file })}
+			onback={() => history.back()}
+			onclose={() => history.go(-depth)}
+		/>
+	{/key}
+{/if}
 
 {#if page.state.piFile && link}
 	{#key page.state.piFile}
@@ -582,6 +608,11 @@
 		color: inherit;
 		font: inherit;
 		font-size: 0.875rem;
+	}
+
+	.files {
+		margin: -0.25rem auto -0.25rem 0.75rem;
+		padding: 0.2rem 0.8rem;
 	}
 
 	.danger {
