@@ -108,6 +108,13 @@
 		if (document.visibilityState === 'visible') link?.connect();
 	}
 
+	/** Connects again, which also loads the lists or the open session again. Drafts stay. */
+	function refresh() {
+		message = '';
+		online = null;
+		link?.connect();
+	}
+
 	/** Runs one action at a time, and shows why it failed. */
 	async function run(action: () => Promise<void>) {
 		if (busy) return;
@@ -309,6 +316,7 @@
 				<span class="state" class:online>
 					{online === null ? 'Connecting…' : online ? 'Laptop connected' : 'Laptop not connected'}
 				</span>
+				<button class="small refresh" aria-label="Refresh" disabled={busy} onclick={refresh}>↻</button>
 			{/if}
 		</div>
 		{#if openId && view?.info}<PiContextBar info={view.info} />{/if}
@@ -319,6 +327,9 @@
 			{version < PROTOCOL_VERSION
 				? 'The hub on your laptop is older than this page. Update Pi Workbench there and restart the hub.'
 				: 'This page is older than the hub on your laptop. Reload it, or deploy the newest Stuff.'}
+			{#if version > PROTOCOL_VERSION}
+				<button class="small" onclick={() => location.reload()}>Reload</button>
+			{/if}
 		</p>
 	{/if}
 	{#if message}<p class="error" role="alert">{message}</p>{/if}
@@ -509,6 +520,15 @@
 	.state {
 		color: var(--muted);
 		font-size: 0.875rem;
+	}
+
+	.state {
+		margin-left: auto;
+	}
+
+	.refresh {
+		margin: -0.25rem 0 -0.25rem 0.75rem;
+		padding: 0.2rem 0.8rem;
 	}
 
 	.state.online {

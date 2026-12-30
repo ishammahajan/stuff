@@ -442,6 +442,10 @@ decision 010 there). The hub connects out to this app, which relays messages.
 - **Live view:** `PiLink.watch` follows the open session. The hub sends only changed
   blocks, in numbered updates, and the page starts the watch over when one is missing. It
   renews the watch every 30 s, and the hub ends one that isn't renewed for 90 s.
+- **Refresh:** ↻ in the header connects again (`PiLink.connect`), as returning to the page
+  does. That loads the lists and the open session again, and keeps unsent drafts. It doesn't
+  read an open file or folder again. **Reload** on the warning about an older page reloads
+  the page itself, which loses drafts.
 - `src/lib/server/pi-relay.ts` holds the open streams in memory, so the app must run as
   one instance. `pi_hubs` keeps one hub per user, by the SHA-256 of its token.
 - Routes: the hub uses `/api/pi/hub` (GET stream, POST message) with its bearer token.
