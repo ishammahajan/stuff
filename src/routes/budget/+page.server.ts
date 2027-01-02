@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import type { Category, MoneyView } from '#lib/items.ts';
+import type { Category, MoneyView, RuleShare, Share } from '#lib/items.ts';
 import { resumePendingCaptures } from '#lib/server/captures.ts';
 import {
 	currentBalance,
@@ -7,6 +7,7 @@ import {
 	importStatement,
 	listReview,
 	resolveReview,
+	updateRule,
 	type ReviewChoice
 } from '#lib/server/imports.ts';
 import { listMoney } from '#lib/server/records.ts';
@@ -21,12 +22,40 @@ import {
 } from '#lib/server/settings.ts';
 import { readGrid, SpreadsheetError } from '#lib/server/spreadsheet.ts';
 import { parseStatement, StatementError } from '#lib/server/statements.ts';
+import { cleanRuleSplit, cleanShares } from '#lib/shares.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // Generous for a year of statement rows.
 const MAX_STATEMENT_BYTES = 5 * 1024 * 1024;
 const MAX_STATEMENT_ROWS = 3000;
+
+/** Reads a rule's split from a form, or null when malformed. */
+function readRuleSplit(value: FormDataEntryValue | null): RuleShare[] | null {
+	try {
+		return cleanRuleSplit(JSON.parse(String(value)));
+	} catch {
+		return null;
+	}
+}
+
+/** Reads the shares of rows in review, `{ [row ID]: Share[] }`, or null when malformed. */
+function readShares(text: string): Map<string, Share[]> | null {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (typeof raw !== 'object' || raw === null) return null;
+	const result = new Map<string, Share[]>();
+	for (const [id, list] of Object.entries(raw)) {
+		const shares = cleanShares(list);
+		if (!shares) return null;
+		result.set(id, shares);
+	}
+	return result;
+}
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const account = locals.account!;
@@ -134,7 +163,8 @@ export const actions: Actions = {
 	},
 
 	// Settles rows in review: `ids` repeats once per row, and `choice` is `ignore`,
-	// `income`, `category:<id>`, or `merge:<expense id>`.
+	// `income`, `category:<id>`, or `merge:<expense id>`. With a category, `shares` may
+	// hold the split of each row as JSON, and `split` the one for the payee's rule.
 	review: async ({ locals, request }) => {
 		const form = await request.formData();
 		const ids = form.getAll('ids').map(String);
@@ -148,11 +178,35 @@ export const actions: Actions = {
 		let choice: ReviewChoice;
 		const [kind, value] = choiceText.split(':');
 		if (kind === 'ignore' || kind === 'income') choice = { action: kind };
-		else if (kind === 'category' && value) choice = { action: 'category', category: value };
-		else if (kind === 'merge' && value) choice = { action: 'merge', recordId: value };
+		else if (kind === 'category' && value) {
+			const shares = readShares(String(form.get('shares') ?? '{}'));
+			const split = form.has('split') ? readRuleSplit(form.get('split')) : null;
+			if (!shares || (form.has('split') && !split)) {
+				return fail(400, { message: 'Check the split: everyone needs a name and an amount.' });
+			}
+			choice = { action: 'category', category: value, shares, split };
+		} else if (kind === 'merge' && value) choice = { action: 'merge', recordId: value };
 		else return fail(400, { message: 'Choose what these are.' });
 		const problem = await resolveReview(locals.account!, ids, choice, today);
 		if (problem) return fail(409, { message: problem });
+	},
+
+	// Changes a statement rule by its `id`: `choice` is as for `review`, without merging,
+	// and `split` is the split for every bill, as JSON.
+	saveRule: async ({ locals, request }) => {
+		const form = await request.formData();
+		const [kind, value] = String(form.get('choice') ?? '').split(':');
+		if (kind !== 'category' && kind !== 'income' && kind !== 'ignore') {
+			return fail(400, { message: 'Choose what these are.' });
+		}
+		const split = kind === 'category' ? readRuleSplit(form.get('split')) : [];
+		if (!split) {
+			return fail(400, { message: 'Check the split: everyone needs a name.' });
+		}
+		const change = { action: kind, category: kind === 'category' ? value : null, split } as const;
+		if (!(await updateRule(locals.account!, String(form.get('id') ?? ''), change))) {
+			return fail(409, { message: 'That rule or category has changed. Reload and try again.' });
+		}
 	},
 
 	// Removes a statement rule by its `id`.

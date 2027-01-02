@@ -8,8 +8,11 @@ import {
 	type BalanceView,
 	type Budget,
 	type ReviewRow,
+	type RuleShare,
+	type Share,
 	type StatementRule
 } from '../items.ts';
+import { resolveShares, ruleToDrafts, sharesFit } from '../shares.ts';
 import type { Account } from './auth.ts';
 import { decryptJson, encryptJson } from './crypto.ts';
 import { db } from './db/index.ts';
@@ -116,7 +119,11 @@ export function findRule(budget: Budget, row: StatementRow): StatementRule | nul
 }
 
 /** The record a statement row becomes. */
-function createFor(row: StatementRow, category: string | null): ProposedOperation {
+function createFor(
+	row: StatementRow,
+	category: string | null,
+	shares: Share[] = []
+): ProposedOperation {
 	const title = row.payee || (row.account === 'card' ? 'Card payment' : 'Bank transaction');
 	return {
 		action: 'create',
@@ -126,7 +133,8 @@ function createFor(row: StatementRow, category: string | null): ProposedOperatio
 			title,
 			amount: row.amount,
 			date: row.date,
-			category
+			category,
+			shares
 		})
 	};
 }
@@ -226,11 +234,17 @@ export async function importStatement(
 			}
 
 			const rule = findRule(settings.budget, row);
+			const split = resolveShares(row.amount, ruleToDrafts(rule?.split ?? []));
 			if (rule?.action === 'ignore') {
 				bodies.push({ key: row.key, outcome: 'ignored' });
 				result.ignored++;
-			} else if (rule && (rule.action === 'income') === (row.direction === 'credit')) {
-				const create = createFor(row, rule.category);
+			} else if (
+				rule &&
+				(rule.action === 'income') === (row.direction === 'credit') &&
+				// A bill too small for the rule's fixed shares waits in review.
+				!split.problem
+			) {
+				const create = createFor(row, rule.category, split.shares);
 				creates.push(create);
 				bodies.push({
 					key: row.key,
@@ -376,7 +390,14 @@ export async function listReview(account: Account, money: StoredRecord[]): Promi
 
 /** What the user decided rows in review are. */
 export type ReviewChoice =
-	| { action: 'category'; category: string }
+	/** `shares` holds other people's parts of a row, by the row's ID. */
+	| {
+			action: 'category';
+			category: string;
+			shares: Map<string, Share[]>;
+			/** How to split the payee's later rows, or null to leave their rule's split as it is. */
+			split: RuleShare[] | null;
+	  }
 	| { action: 'income' }
 	| { action: 'ignore' }
 	| { action: 'merge'; recordId: string };
@@ -413,6 +434,11 @@ export async function resolveReview(
 		}
 		if (choice.action === 'income' && !credits) return 'Only money coming in can be income.';
 
+		const shares = choice.action === 'category' ? choice.shares : new Map<string, Share[]>();
+		if (pending.some((row) => !sharesFit(shares.get(row.id) ?? [], row.body.row!.amount))) {
+			return 'The shares come to more than the bill.';
+		}
+
 		const bodies = new Map<string, StatementRowBody>();
 		if (choice.action === 'merge') {
 			const [row] = pending;
@@ -442,7 +468,7 @@ export async function resolveReview(
 			for (const row of pending) bodies.set(row.id, { key: row.body.key, outcome: 'ignored' });
 		} else {
 			const category = choice.action === 'category' ? choice.category : null;
-			const creates = pending.map((row) => createFor(row.body.row!, category));
+			const creates = pending.map((row) => createFor(row.body.row!, category, shares.get(row.id)));
 			await applyOperations(tx, account, null, creates, today);
 			pending.forEach((row, i) => {
 				const recordId = (creates[i] as { recordId: string }).recordId;
@@ -489,12 +515,38 @@ export async function resolveReview(
 					(other.vpa ?? '').toLowerCase() === (rule.vpa ?? '').toLowerCase()
 				)
 		);
+		if (choice.action === 'category') {
+			const earlier = latest.budget.rules.find((other) => !others.includes(other));
+			rule.split = choice.split ?? earlier?.split;
+		}
 		await saveSettings(account, {
 			...latest,
 			budget: { ...latest.budget, rules: [...others, rule] }
 		});
 	}
 	return problem;
+}
+
+/** Changes what a rule does. Rows it filed stay as they are. Returns whether it fits. */
+export async function updateRule(
+	account: Account,
+	id: string,
+	change: Pick<StatementRule, 'action' | 'category' | 'split'>
+): Promise<boolean> {
+	const settings = await loadSettings(account);
+	const { budget } = settings;
+	const rule = budget.rules.find((rule) => rule.id === id);
+	if (!rule) return false;
+	if (change.action === 'income' && rule.direction !== 'credit') return false;
+	if (
+		change.action === 'category' &&
+		(rule.direction !== 'debit' || !budget.categories.some((c) => c.id === change.category))
+	) {
+		return false;
+	}
+	const rules = budget.rules.map((other) => (other === rule ? { ...rule, ...change } : other));
+	await saveSettings(account, { ...settings, budget: { ...budget, rules } });
+	return true;
 }
 
 /** Removes a statement rule. Rows it filed stay as they are. */

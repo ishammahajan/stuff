@@ -271,6 +271,17 @@ client for an answer or a tap) to place a repeating task's next date.
   the expenses of every month with unsettled shares, and Settle on a share
   (`POST /api/money/{id}` with `action: 'settle'`, `settleShare`) marks it paid,
   with an Undo. There are no per-person balances.
+- **Splitting on screen:** Add expense, the split button on an expense, a statement row
+  in review, and a statement rule all use `src/lib/SplitFields.svelte`. A share is an
+  amount, a percentage of the bill, or empty for an even part of what is left.
+  `src/lib/shares.ts` works out and checks the shares, for the model's too.
+  `src/lib/ExpenseForm.svelte` adds an expense (`POST /api/money`) or changes the
+  category and split of one (`action: 'categorize'`), each with an Undo.
+- **Say the split** sets `attached.split`, so the pill's next recording, photo, or both
+  describes that split and isn't filed as a memo. `POST /api/split` (`interpretSplit` in
+  `openrouter.ts`) gets the recording, the bill's amount, the split on screen, and the
+  names from Settings, and fills in the fields for the user to check. It stores nothing.
+  For a statement row, only its amount goes to the model, never the payee or the remark.
 - **Edit budget** opens a form that replaces the categories and the monthly
   income (the `save` action). Taps on a record: the pencil (edit by voice), select
   and drag onto the pill, and × (`POST /api/money/{id}`, with an Undo).
@@ -299,7 +310,10 @@ client for an answer or a tap) to place a repeating task's next date.
   - **Rules** (`budget.rules` in Settings) match a payee, its VPA, and the
     direction, and file the row under a category, as income, or as not spending
     or not income. Choosing for a payee in review (the `review` action) settles
-    all of their rows and saves the rule, replacing an earlier one. Statement
+    all of their rows and saves the rule, replacing an earlier one. With a category, each
+    row can be split too. "Always split this way" keeps the split in the rule (`split`),
+    and the import then splits later rows; a bill too small for it waits in review. The
+    pencil on a rule changes it (`src/lib/RuleForm.svelte`, the `saveRule` action). Statement
     rules at the foot of the screen lists them, with × (`deleteRule`).
   - A filed row becomes an ordinary expense or income record: the payee as the
     title, the amount, the date, and the category, without the bank's remark.

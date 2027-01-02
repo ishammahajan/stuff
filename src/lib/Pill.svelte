@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { attached, type AttachedItem } from '#lib/attached.svelte.ts';
+	import { attached, type AttachedItem, type SplitTarget } from '#lib/attached.svelte.ts';
 	import { toWav } from '#lib/audio.ts';
 	import { localDate } from '#lib/items.ts';
 	import { recent } from '#lib/recent.svelte.ts';
@@ -34,6 +34,8 @@
 		file: File | null;
 		/** The records dragged onto the pill for this recording. */
 		items: AttachedItem[];
+		/** The split this recording describes, instead of being a memo. */
+		split: SplitTarget | null;
 	}
 
 	let phase = $state<Phase>('idle');
@@ -90,7 +92,8 @@
 			discarded: false,
 			replyTo: recent.replyTo?.id ?? null,
 			file: attachment,
-			items: attached.items
+			items: attached.items,
+			split: attached.split
 		};
 		recorder.ondataavailable = (event) => {
 			if (event.data.size > 0) chunks.push(event.data);
@@ -101,7 +104,8 @@
 					new Blob(chunks, { type: recorder.mimeType }),
 					current.file,
 					current.replyTo,
-					current.items
+					current.items,
+					current.split
 				);
 			}
 		};
@@ -143,8 +147,10 @@
 		recording: Blob | null,
 		file: File | null,
 		replyTo: string | null,
-		items: AttachedItem[]
+		items: AttachedItem[],
+		split: SplitTarget | null = attached.split
 	) {
+		if (split) return describeSplit(recording, file, split);
 		uploads += 1;
 		// Shows the capture processing, then what it filed.
 		recent.open = true;
@@ -169,6 +175,32 @@
 			}
 		} catch {
 			message = 'Could not send. Check your connection and try again.';
+		} finally {
+			uploads -= 1;
+		}
+	}
+
+	/** Sends a description of a split, which goes back to the split's fields and isn't filed. */
+	async function describeSplit(recording: Blob | null, file: File | null, split: SplitTarget) {
+		uploads += 1;
+		if (attached.split === split) attached.split = null;
+		split.onsend();
+		try {
+			const form = new FormData();
+			if (recording) form.set('audio', await toWav(recording), 'split.wav');
+			if (file) form.set('file', file, file.name);
+			if (split.bill !== null) form.set('bill', String(split.bill));
+			form.set('current', JSON.stringify(split.drafts));
+			const response = await fetch('/api/split', { method: 'POST', body: form });
+			const body = await response.json().catch(() => null);
+			if (response.ok && body) {
+				if (file && attachment === file) attachment = null;
+				split.onresult(body);
+			} else {
+				split.onresult({ problem: body?.message ?? `That didn't work (${response.status}).` });
+			}
+		} catch {
+			split.onresult({ problem: 'Could not send. Check your connection and try again.' });
 		} finally {
 			uploads -= 1;
 		}
@@ -381,6 +413,12 @@
 				>
 			{/if}
 			<button aria-label="Remove file" onclick={() => (attachment = null)}>×</button>
+		</p>
+	{/if}
+	{#if attached.split}
+		<p class="chip">
+			<span>Say how to split {attached.split.label}</span>
+			<button aria-label="Don't describe the split" onclick={() => (attached.split = null)}>×</button>
 		</p>
 	{/if}
 	{#if attached.items.length}

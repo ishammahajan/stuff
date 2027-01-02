@@ -13,9 +13,11 @@ import {
 	type ItemType,
 	type OperationKind,
 	type SetValues,
+	type Share,
 	type OperationView,
 	type TaskView
 } from '../items.ts';
+import { sharesFit } from '../shares.ts';
 import type { Account } from './auth.ts';
 import { decryptJson, encryptJson } from './crypto.ts';
 import { db } from './db/index.ts';
@@ -494,6 +496,38 @@ export async function settleShare(
 		const share = shares[index];
 		if (!share || share.person !== person || share.settled) return null;
 		const changes = { shares: shares.map((s, i) => (i === index ? { ...s, settled: true } : s)) };
+		const [operationId] = await applyOperations(tx, account, null, [{ action: 'update', id, changes }], today);
+		return operationId ?? null;
+	});
+}
+
+/**
+ * Sets an expense's category and shares, from a tap. `previous` is the shares as the
+ * user saw them, so a change made in the meantime isn't overwritten. Returns the logged
+ * operation's ID, or null when the expense is gone or changed, or the shares come to
+ * more than the bill.
+ */
+export async function categorizeExpense(
+	account: Account,
+	id: string,
+	changes: { category: string | null; shares: Share[] },
+	previous: Share[],
+	today: string
+): Promise<string | null> {
+	if (!UUID.test(id)) return null;
+	return db.transaction(async (tx) => {
+		const [row] = await tx.select().from(records).where(ownedRecord(account, id)).limit(1);
+		if (row?.type !== 'expense') return null;
+		const { amount, shares } = decryptRecord(account, row).fields;
+		const same =
+			shares.length === previous.length &&
+			shares.every(
+				(share, i) =>
+					share.person === previous[i].person &&
+					share.amount === previous[i].amount &&
+					share.settled === previous[i].settled
+			);
+		if (!same || !sharesFit(changes.shares, amount)) return null;
 		const [operationId] = await applyOperations(tx, account, null, [{ action: 'update', id, changes }], today);
 		return operationId ?? null;
 	});

@@ -341,6 +341,16 @@ export interface StatementRule {
 	action: 'category' | 'income' | 'ignore';
 	/** The category's ID, for `category` only. */
 	category: string | null;
+	/** How each of the payee's bills is split, for `category` only. */
+	split?: RuleShare[];
+}
+
+/** One person's part of every bill from a payee. */
+export interface RuleShare {
+	person: string;
+	/** A fixed amount, or a percentage of the bill. Null is an even part of what is left. */
+	amount: number | null;
+	percent: boolean;
 }
 
 /** An expense recorded by voice that a statement row may be. */

@@ -11,9 +11,13 @@
 		type ReviewRow,
 		type StatementRule
 	} from '#lib/items.ts';
+	import ExpenseForm, { type ExpenseValues } from '#lib/ExpenseForm.svelte';
 	import { recent } from '#lib/recent.svelte.ts';
 	import { Selection } from '#lib/selection.svelte.ts';
 	import SelectionBar from '#lib/SelectionBar.svelte';
+	import { resolveShares, toRule, type ShareDraft } from '#lib/shares.ts';
+	import RuleForm from '#lib/RuleForm.svelte';
+	import SplitFields from '#lib/SplitFields.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -192,6 +196,45 @@
 		await invalidateAll();
 	}
 
+	// Adding an expense, and changing the category and split of one.
+	let adding = $state(false);
+	let changing = $state<string | null>(null);
+
+	/** Posts a form's values. Returns what went wrong, to show in the form, or null. */
+	async function saveExpense(url: string, body: object, text: string): Promise<string | null> {
+		const reply = await post(url, { ...body, localDate: localDate() });
+		if (!reply) {
+			const problem = message;
+			message = '';
+			return problem;
+		}
+		if (typeof reply.operationId === 'string') toast = { text, operationId: reply.operationId };
+		await invalidateAll();
+		return null;
+	}
+
+	async function add(values: ExpenseValues): Promise<string | null> {
+		const problem = await saveExpense('/api/money', values, `Added: ${values.title}`);
+		if (!problem) {
+			adding = false;
+			month = values.date.slice(0, 7);
+		}
+		return problem;
+	}
+
+	async function change(
+		record: MoneyView,
+		{ category, shares }: ExpenseValues
+	): Promise<string | null> {
+		const problem = await saveExpense(
+			`/api/money/${record.id}`,
+			{ action: 'categorize', category, shares, previous: record.shares },
+			`Changed: ${record.title}`
+		);
+		if (!problem) changing = null;
+		return problem;
+	}
+
 	async function undo() {
 		if (!toast) return;
 		const { operationId } = toast;
@@ -238,6 +281,36 @@
 		return [...groups.values()];
 	});
 	let reviewing = $state(false);
+	// What is chosen for each group, by its first row's ID, and each row's split.
+	let choices = $state<Record<string, string>>({});
+	let splits = $state<Record<string, ShareDraft[]>>({});
+
+	// Groups whose split goes into the payee's rule. The first row's split covers them all.
+	let always = $state<Record<string, boolean>>({});
+	let editingRule = $state<string | null>(null);
+
+	function splitRows(group: ReviewRow[]) {
+		const draftsOf = (row: ReviewRow) => splits[always[group[0].id] ? group[0].id : row.id] ?? [];
+		return group
+			.filter((row) => draftsOf(row).length)
+			.map((row) => ({ id: row.id, ...resolveShares(row.amount, draftsOf(row)) }));
+	}
+
+	function setAlways(group: ReviewRow[], value: boolean) {
+		const first = group[0].id;
+		const filled = group.find((row) => splits[row.id]?.length);
+		if (value && filled && !splits[first]?.length) splits[first] = splits[filled.id];
+		always[first] = value;
+	}
+
+	/** A rule's split, for example "split with Asha (40%), Ravi". */
+	function describeSplit(rule: StatementRule): string {
+		if (!rule.split?.length) return '';
+		const people = rule.split.map(({ person, amount, percent }) =>
+			amount === null ? person : `${person} (${percent ? `${amount}%` : money(amount)})`
+		);
+		return `, split with ${people.join(', ')}`;
+	}
 
 	function describeRule(rule: StatementRule): string {
 		if (rule.action === 'income') return 'Income';
@@ -316,11 +389,24 @@
 						/>
 					</label>
 				</form>
+				<button class="pill-button" aria-expanded={adding} onclick={() => (adding = !adding)}
+					>Add expense</button
+				>
 				<button class="pill-button" onclick={startEditing}>Edit budget</button>
 			</div>
 		{/if}
 	</div>
 
+	{#if !editing && adding}
+		<div class="add">
+			<ExpenseForm
+				categories={data.budget.categories}
+				format={money}
+				onsave={add}
+				oncancel={() => (adding = false)}
+			/>
+		</div>
+	{/if}
 	{#if !editing && importNote}
 		<p class="toast" role="status">
 			<span>{importNote}</span>
@@ -521,6 +607,8 @@
 				{#each reviewGroups as group (group[0].id)}
 					{@const first = group[0]}
 					{@const total = group.reduce((sum, row) => sum + row.amount, 0)}
+					{@const split = splitRows(group)}
+					{@const splittable = (choices[first.id] ?? '').startsWith('category:')}
 					<li>
 						<span class="top">
 							<span class="title">{first.payee || first.text}</span>
@@ -587,8 +675,15 @@
 								<p class="small">Or a new one:</p>
 							{/if}
 							<div class="choose">
-								<select name="choice" required aria-label={`What ${first.payee || 'this'} is`}>
-									<option value="" selected disabled>Choose…</option>
+								<select
+									name="choice"
+									required
+									aria-label={`What ${first.payee || 'this'} is`}
+									bind:value={
+										() => choices[first.id] ?? '', (value) => (choices[first.id] = value)
+									}
+								>
+									<option value="" disabled>Choose…</option>
 									{#if first.direction === 'debit'}
 										{#each data.budget.categories as category (category.id)}
 											<option value={`category:${category.id}`}>{category.name}</option>
@@ -599,8 +694,54 @@
 										<option value="ignore">Not income (a refund or transfer)</option>
 									{/if}
 								</select>
-								<button class="primary" disabled={reviewing}>Save</button>
+								<button
+									class="primary"
+									disabled={reviewing || (splittable && split.some((row) => row.problem))}
+									>Save</button
+								>
 							</div>
+							{#if splittable}
+								<input
+									type="hidden"
+									name="shares"
+									value={JSON.stringify(
+										Object.fromEntries(split.map((row) => [row.id, row.shares]))
+									)}
+								/>
+								{#each always[first.id] ? [first] : group as row (row.id)}
+									{#if group.length > 1}
+										<p class="small">{shortDate(row.date)} · {money(row.amount)}</p>
+									{/if}
+									<SplitFields
+										bill={row.amount}
+										label={row.payee || 'this row'}
+										bind:drafts={() => splits[row.id] ?? [], (drafts) => (splits[row.id] = drafts)}
+										format={money}
+									/>
+								{/each}
+								{#if first.payee && split.length > 0}
+									<label class="always small">
+										<input
+											type="checkbox"
+											bind:checked={
+												() => always[first.id] ?? false, (value) => setAlways(group, value)
+											}
+										/>
+										<span
+											>Always split {first.payee} this way{group.length > 1
+												? `, including these ${group.length} rows`
+												: ''}</span
+										>
+									</label>
+									{#if always[first.id]}
+										<input
+											type="hidden"
+											name="split"
+											value={JSON.stringify(toRule(splits[first.id] ?? []))}
+										/>
+									{/if}
+								{/if}
+							{/if}
 						</form>
 					</li>
 				{/each}
@@ -654,7 +795,7 @@
 				{#each records as record (record.id)}
 					<li
 						class:selected={selection.selected.has(record.id)}
-						{...selection.handlers(record.id, '.edit, .delete')}
+						{...selection.handlers(record.id, '.edit, .delete, .change')}
 					>
 						<button
 							class="body"
@@ -667,6 +808,19 @@
 							</span>
 							<span class="meta">{meta(record)}</span>
 						</button>
+						{#if record.type === 'expense'}
+							<button
+								class="edit"
+								aria-label={`Category and split of ${record.title}`}
+								title="Category and split"
+								aria-expanded={changing === record.id}
+								onclick={() => (changing = changing === record.id ? null : record.id)}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M12 21v-8M12 13L5 6M12 13l7-7M5 11V6h5M14 6h5v5" />
+								</svg>
+							</button>
+						{/if}
 						<button
 							class="edit"
 							aria-label={`Edit ${record.title} by voice`}
@@ -680,6 +834,17 @@
 						<button class="delete" aria-label={`Delete ${record.title}`} onclick={() => remove(record)}
 							>×</button
 						>
+						{#if changing === record.id}
+							<div class="change">
+								<ExpenseForm
+									{record}
+									categories={data.budget.categories}
+									format={(amount) => recordMoney(record, amount)}
+									onsave={(values) => change(record, values)}
+									oncancel={() => (changing = null)}
+								/>
+							</div>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -696,13 +861,33 @@
 								<span class="meta">
 									{[rule.vpa, rule.direction === 'debit' ? 'money out' : 'money in']
 										.filter(Boolean)
-										.join(' · ')} → {describeRule(rule)}
+										.join(' · ')} → {describeRule(rule)}{describeSplit(rule)}
 								</span>
 							</span>
+							<button
+								class="edit"
+								aria-label={`Change the rule for ${rule.payee}`}
+								aria-expanded={editingRule === rule.id}
+								onclick={() => (editingRule = editingRule === rule.id ? null : rule.id)}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4" />
+								</svg>
+							</button>
 							<form method="POST" action="?/deleteRule" use:enhance>
 								<input type="hidden" name="id" value={rule.id} />
 								<button class="delete" aria-label={`Remove the rule for ${rule.payee}`}>×</button>
 							</form>
+							{#if editingRule === rule.id}
+								<div class="change">
+									<RuleForm
+										{rule}
+										categories={data.budget.categories}
+										format={money}
+										onclose={() => (editingRule = null)}
+									/>
+								</div>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -866,8 +1051,15 @@
 		margin-top: 0.5rem;
 	}
 
+	.always {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
 	.rules li {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.25rem;
 		padding: 0.4rem 0.5rem 0.4rem 0.75rem;
@@ -1074,8 +1266,26 @@
 		margin: 1.5rem 0 0.5rem;
 	}
 
+	.add {
+		margin-bottom: 1rem;
+		padding: 0.75rem;
+		border-radius: 0.875rem;
+		border: 1px solid var(--border);
+		background: var(--surface);
+	}
+
+	/* The row turns text selection off, which would block typing on iOS. */
+	.change {
+		flex-basis: 100%;
+		min-width: 0;
+		padding: 0.25rem 0.25rem 0.35rem 0;
+		user-select: text;
+		-webkit-user-select: text;
+	}
+
 	.records li {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-start;
 		gap: 0.25rem;
 		padding: 0.5rem 0.5rem 0.5rem 0.75rem;
